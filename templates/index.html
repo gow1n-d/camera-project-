@@ -7,12 +7,7 @@
     <title>Person Finder Dashboard</title>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <style>
-        * {
-            margin: 0;
-            padding: 0;
-            box-sizing: border-box;
-        }
-
+        * { margin: 0; padding: 0; box-sizing: border-box; }
         body {
             font-family: 'Inter', sans-serif;
             background: #0f172a;
@@ -20,42 +15,11 @@
             min-height: 100vh;
             padding: 24px 16px 48px;
         }
-
-        .container {
-            max-width: 1080px;
-            margin: 0 auto;
-            display: flex;
-            flex-direction: column;
-            gap: 20px;
-        }
-
-        .topbar {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            gap: 12px;
-            flex-wrap: wrap;
-        }
-
-        .brand h1 {
-            font-size: 1.45rem;
-            font-weight: 700;
-            color: #f8fafc;
-        }
-
-        .brand p {
-            font-size: 0.85rem;
-            color: #94a3b8;
-            margin-top: 2px;
-        }
-
-        .topbar-actions {
-            display: flex;
-            align-items: center;
-            gap: 8px;
-            flex-wrap: wrap;
-        }
-
+        .container { max-width: 1080px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
+        .topbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+        .brand h1 { font-size: 1.45rem; font-weight: 700; color: #f8fafc; }
+        .brand p { font-size: 0.85rem; color: #94a3b8; margin-top: 2px; }
+        .topbar-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
         .pill {
             padding: 6px 12px;
             border-radius: 999px;
@@ -65,23 +29,9 @@
             background: rgba(30, 41, 59, 0.8);
             color: #cbd5e1;
         }
-
-        .pill.scanning {
-            border-color: rgba(56, 189, 248, 0.5);
-            color: #38bdf8;
-        }
-
-        .pill.matched {
-            border-color: rgba(34, 197, 94, 0.6);
-            background: rgba(34, 197, 94, 0.12);
-            color: #4ade80;
-        }
-
-        .pill.warn {
-            border-color: rgba(250, 204, 21, 0.45);
-            color: #facc15;
-        }
-
+        .pill.scanning { border-color: rgba(56, 189, 248, 0.5); color: #38bdf8; }
+        .pill.matched { border-color: rgba(34, 197, 94, 0.6); background: rgba(34, 197, 94, 0.12); color: #4ade80; }
+        .pill.warn { border-color: rgba(250, 204, 21, 0.45); color: #facc15; }
         .btn {
             padding: 8px 14px;
             border-radius: 8px;
@@ -96,43 +46,17 @@
             align-items: center;
             gap: 6px;
         }
-
-        .btn:hover {
-            background: #334155;
-        }
-
-        .btn-primary {
-            background: #22c55e;
-            border-color: #22c55e;
-            color: #052e16;
-        }
-
-        .btn-primary:hover {
-            background: #16a34a;
-        }
-
+        .btn:hover { background: #334155; }
+        .btn-primary { background: #22c55e; border-color: #22c55e; color: #052e16; }
+        .btn-primary:hover { background: #16a34a; }
         .card {
             background: #1e293b;
             border: 1px solid rgba(148, 163, 184, 0.16);
             border-radius: 14px;
             padding: 20px;
         }
-
-        .card-header {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            gap: 10px;
-            margin-bottom: 14px;
-            flex-wrap: wrap;
-        }
-
-        .card-title {
-            font-size: 0.95rem;
-            font-weight: 600;
-            color: #f8fafc;
-        }
-
+        .card-header { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
+        .card-title { font-size: 0.95rem; font-weight: 600; color: #f8fafc; }
         .upload-zone {
             border: 2px dashed rgba(56, 189, 248, 0.45);
             border-radius: 12px;
@@ -141,42 +65,12 @@
             cursor: pointer;
             transition: background 0.15s, border-color 0.15s;
         }
-
-        .upload-zone:hover,
-        .upload-zone.dragover {
-            border-color: #38bdf8;
-            background: rgba(56, 189, 248, 0.08);
-        }
-
-        .upload-zone strong {
-            display: block;
-            font-size: 1rem;
-            color: #f8fafc;
-        }
-
-        .upload-zone span {
-            display: block;
-            font-size: 0.84rem;
-            color: #94a3b8;
-            margin-top: 6px;
-        }
-
-        .hidden {
-            display: none !important;
-        }
-
-        .compare-grid {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 20px;
-        }
-
-        @media (max-width: 760px) {
-            .compare-grid {
-                grid-template-columns: 1fr;
-            }
-        }
-
+        .upload-zone:hover, .upload-zone.dragover { border-color: #38bdf8; background: rgba(56, 189, 248, 0.08); }
+        .upload-zone strong { display: block; font-size: 1rem; color: #f8fafc; }
+        .upload-zone span { display: block; font-size: 0.84rem; color: #94a3b8; margin-top: 6px; }
+        .hidden { display: none !important; }
+        .compare-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+        @media (max-width: 760px) { .compare-grid { grid-template-columns: 1fr; } }
         .image-stage {
             width: 100%;
             aspect-ratio: 16 / 10;
@@ -192,57 +86,28 @@
             text-align: center;
             padding: 12px;
         }
-
-        .image-stage img {
-            width: 100%;
-            height: 100%;
-            object-fit: contain;
-            display: block;
-        }
-
-        .meta-row {
-            margin-top: 12px;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            gap: 10px;
-            flex-wrap: wrap;
-            font-size: 0.82rem;
-            color: #94a3b8;
-        }
-
-        .thumb-strip {
-            margin-top: 10px;
-            display: flex;
-            gap: 8px;
-            flex-wrap: wrap;
-            align-items: center;
-        }
-
-        .thumb-strip img {
-            width: 44px;
-            height: 44px;
-            object-fit: cover;
-            border-radius: 6px;
-            border: 1px solid rgba(148, 163, 184, 0.3);
-            cursor: pointer;
-        }
-
+        .image-stage img { width: 100%; height: 100%; object-fit: contain; display: block; }
+        .meta-row { margin-top: 12px; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 0.82rem; color: #94a3b8; }
+        .thumb-strip { margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+        .thumb-strip img { width: 44px; height: 44px; object-fit: cover; border-radius: 6px; border: 1px solid rgba(148, 163, 184, 0.3); cursor: pointer; }
         .live-feed-box {
+            position: relative;
             width: 100%;
-            max-width: 680px;
+            max-width: 720px;
             margin: 0 auto;
             border-radius: 10px;
             overflow: hidden;
             background: #020617;
             border: 1px solid rgba(56, 189, 248, 0.35);
         }
-
-        .live-feed-box img {
+        .live-feed-box video, .live-feed-box img { width: 100%; display: block; }
+        .live-feed-box canvas {
+            position: absolute;
+            inset: 0;
             width: 100%;
-            display: block;
+            height: 100%;
+            pointer-events: none;
         }
-
         .notice {
             padding: 10px 14px;
             border-radius: 8px;
@@ -252,13 +117,7 @@
             font-size: 0.82rem;
             margin-bottom: 14px;
         }
-
-        .records-list {
-            display: flex;
-            flex-direction: column;
-            gap: 10px;
-        }
-
+        .records-list { display: flex; flex-direction: column; gap: 10px; }
         .record-row {
             display: grid;
             grid-template-columns: 96px 96px 1fr auto;
@@ -269,84 +128,27 @@
             border: 1px solid rgba(148, 163, 184, 0.14);
             border-radius: 10px;
         }
-
         @media (max-width: 680px) {
-            .record-row {
-                grid-template-columns: 72px 72px 1fr;
-            }
-            .record-actions {
-                grid-column: 1 / -1;
-            }
+            .record-row { grid-template-columns: 72px 72px 1fr; }
+            .record-actions { grid-column: 1 / -1; }
         }
-
         .record-thumb {
-            width: 96px;
-            height: 64px;
-            border-radius: 6px;
-            background: #1e293b;
-            overflow: hidden;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 0.72rem;
-            color: #64748b;
+            width: 96px; height: 64px; border-radius: 6px; background: #1e293b; overflow: hidden;
+            display: flex; align-items: center; justify-content: center; font-size: 0.72rem; color: #64748b;
         }
-
-        @media (max-width: 680px) {
-            .record-thumb {
-                width: 72px;
-                height: 54px;
-            }
-        }
-
-        .record-thumb img {
-            width: 100%;
-            height: 100%;
-            object-fit: cover;
-            display: block;
-        }
-
-        .record-info {
-            font-size: 0.83rem;
-            display: flex;
-            flex-direction: column;
-            gap: 4px;
-            min-width: 0;
-        }
-
-        .record-info strong {
-            color: #f1f5f9;
-        }
-
-        .record-info span {
-            color: #94a3b8;
-        }
-
-        .record-actions {
-            display: flex;
-            gap: 6px;
-            flex-wrap: wrap;
-        }
-
-        .empty-text {
-            text-align: center;
-            padding: 20px;
-            color: #64748b;
-            font-size: 0.86rem;
-        }
-
-        .error-text {
-            color: #f87171;
-            font-size: 0.84rem;
-            margin-top: 10px;
-            text-align: center;
-        }
+        @media (max-width: 680px) { .record-thumb { width: 72px; height: 54px; } }
+        .record-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+        .record-info { font-size: 0.83rem; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+        .record-info strong { color: #f1f5f9; }
+        .record-info span { color: #94a3b8; }
+        .record-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+        .empty-text { text-align: center; padding: 20px; color: #64748b; font-size: 0.86rem; }
+        .error-text { color: #f87171; font-size: 0.84rem; margin-top: 10px; text-align: center; }
     </style>
 </head>
 
 <body>
     <div class="container">
-        <!-- Header -->
         <header class="topbar">
             <div class="brand">
                 <h1>Person Finder</h1>
@@ -371,14 +173,21 @@
             <div id="uploadError" class="error-text hidden"></div>
         </section>
 
-        <!-- Active Live Camera Feed (shown cleanly during scanning or when toggled) -->
+        <!-- Active Live Camera Feed (uses browser webcam so Vercel/HTTPS/mobile all work!) -->
         <section class="card hidden" id="liveSection">
             <div class="card-header">
                 <span class="card-title" id="liveTitle">Live Recognition Feed</span>
-                <button class="btn" type="button" id="toggleFeedBtn" onclick="toggleLiveFeed()">Hide Feed</button>
+                <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                    <button class="btn hidden" type="button" id="flipCamBtn" onclick="flipCamera()">Flip Camera</button>
+                    <button class="btn hidden" type="button" id="serverFallbackBtn" onclick="startServerStream()">Use Server Camera</button>
+                    <button class="btn" type="button" id="toggleFeedBtn" onclick="toggleLiveFeed()">Hide Feed</button>
+                </div>
             </div>
+            <div id="camNotice" class="notice hidden"></div>
             <div class="live-feed-box" id="liveFeedBox">
-                <img id="videoFeed" src="" alt="Live recognition feed">
+                <video id="cameraVideo" autoplay playsinline muted class="hidden"></video>
+                <canvas id="overlayCanvas" class="hidden"></canvas>
+                <img id="serverVideoFeed" src="" alt="Server camera feed" class="hidden">
             </div>
         </section>
 
@@ -438,7 +247,13 @@
         const liveFeedBox = document.getElementById('liveFeedBox');
         const liveTitle = document.getElementById('liveTitle');
         const toggleFeedBtn = document.getElementById('toggleFeedBtn');
-        const videoFeed = document.getElementById('videoFeed');
+        const flipCamBtn = document.getElementById('flipCamBtn');
+        const serverFallbackBtn = document.getElementById('serverFallbackBtn');
+        const camNotice = document.getElementById('camNotice');
+        const cameraVideo = document.getElementById('cameraVideo');
+        const overlayCanvas = document.getElementById('overlayCanvas');
+        const serverVideoFeed = document.getElementById('serverVideoFeed');
+        const captureCanvas = document.createElement('canvas');
 
         const uploadedStage = document.getElementById('uploadedStage');
         const uploadedMeta = document.getElementById('uploadedMeta');
@@ -455,17 +270,34 @@
         const recordsList = document.getElementById('recordsList');
         const dbNotice = document.getElementById('dbNotice');
 
-        let lastUploaded = null;
-        let lastRefCount = 0;
-        let lastEvidence = null;
-        let feedOpen = false;
+        let isServerless = false;
+        let activeMode = 'balanced';
+        let deepScanEnabled = true;
+
+        // Browser-camera session state (works statelessly on Vercel & locally)
+        let sessionActive = false;
+        let cameraMode = 'browser'; // 'browser' | 'server'
+        let facingMode = 'user';
+        let mediaStream = null;
+        let loopRunning = false;
         let feedHiddenByUser = false;
+        let refEmbeddings = [];
+        let refImageNames = [];
+        let localPreviewUrls = [];
+        let sessionId = null;
+        let recordId = null;
+        let uploadedFilename = null;
+        let uploadedStoragePath = null;
+        let evidenceSaved = false;
+        let frameIndex = 0;
+        let consecutiveMatches = 0;
+        let smoothFps = 0;
+        let lastFrameSentAt = 0;
+        let serverPollTimer = null;
+        let lastServerEvidence = null;
 
         uploadZone.addEventListener('click', () => fileInput.click());
-        uploadZone.addEventListener('dragover', (e) => {
-            e.preventDefault();
-            uploadZone.classList.add('dragover');
-        });
+        uploadZone.addEventListener('dragover', (e) => { e.preventDefault(); uploadZone.classList.add('dragover'); });
         uploadZone.addEventListener('dragleave', () => uploadZone.classList.remove('dragover'));
         uploadZone.addEventListener('drop', (e) => {
             e.preventDefault();
@@ -482,13 +314,13 @@
         });
 
         function showError(msg) {
-            if (!msg) {
-                uploadError.classList.add('hidden');
-                uploadError.textContent = '';
-                return;
-            }
-            uploadError.textContent = msg;
-            uploadError.classList.remove('hidden');
+            uploadError.textContent = msg || '';
+            uploadError.classList.toggle('hidden', !msg);
+        }
+
+        function showCamNotice(msg) {
+            camNotice.textContent = msg || '';
+            camNotice.classList.toggle('hidden', !msg);
         }
 
         function setStageImage(stageEl, url, altText, emptyText) {
@@ -503,8 +335,15 @@
             stageEl.appendChild(img);
         }
 
-        function renderUploaded(filename, refImages) {
-            if (!filename) {
+        function revokeLocalPreviews() {
+            localPreviewUrls.forEach(u => {
+                if (u && u.startsWith('blob:')) URL.revokeObjectURL(u);
+            });
+            localPreviewUrls = [];
+        }
+
+        function renderUploaded(previews, names) {
+            if (!previews.length) {
                 setStageImage(uploadedStage, null, '', 'No image uploaded yet');
                 uploadedMeta.textContent = 'Upload a photo above to begin';
                 uploadedOpen.classList.add('hidden');
@@ -513,27 +352,24 @@
                 refThumbStrip.replaceChildren();
                 return;
             }
-            const url = '/uploads/' + encodeURIComponent(filename);
-            setStageImage(uploadedStage, url, filename, 'No image uploaded yet');
-            uploadedMeta.textContent = refImages.length > 1
-                ? filename + ' (+' + (refImages.length - 1) + ' more angle photo(s))'
-                : filename;
-            uploadedOpen.href = url;
+            setStageImage(uploadedStage, previews[0], names[0] || 'Uploaded', '');
+            uploadedMeta.textContent = previews.length > 1
+                ? (names[0] || 'Target photo') + ' (+' + (previews.length - 1) + ' more angle photo(s))'
+                : (names[0] || 'Target photo');
+            uploadedOpen.href = previews[0];
             uploadedOpen.classList.remove('hidden');
             addAngleBtn.classList.remove('hidden');
 
             refThumbStrip.replaceChildren();
-            if (refImages.length > 1) {
-                refImages.forEach(name => {
-                    const tUrl = '/uploads/' + encodeURIComponent(name);
+            if (previews.length > 1) {
+                previews.forEach((pUrl, i) => {
                     const img = document.createElement('img');
-                    img.src = tUrl;
-                    img.alt = name;
-                    img.title = name;
+                    img.src = pUrl;
+                    img.alt = names[i] || 'Target';
                     img.onclick = () => {
-                        setStageImage(uploadedStage, tUrl, name, '');
-                        uploadedOpen.href = tUrl;
-                        uploadedMeta.textContent = name;
+                        setStageImage(uploadedStage, pUrl, names[i] || 'Target', '');
+                        uploadedOpen.href = pUrl;
+                        uploadedMeta.textContent = names[i] || 'Target photo';
                     };
                     refThumbStrip.appendChild(img);
                 });
@@ -543,38 +379,201 @@
             }
         }
 
-        function renderEvidence(data) {
-            if (!data.evidence_image) {
-                setStageImage(evidenceStage, null, '', data.active ? 'Scanning camera for matching face...' : 'Waiting for match evidence...');
+        function renderEvidence(ev) {
+            if (!ev || !ev.evidence_image) {
+                setStageImage(evidenceStage, null, '', sessionActive ? 'Scanning camera for matching face...' : 'Waiting for match evidence...');
                 evidenceMeta.textContent = 'One clear HD evidence image is saved automatically on match';
                 evidenceOpen.classList.add('hidden');
                 evidenceDownload.classList.add('hidden');
                 return;
             }
-            const url = '/detected_images/' + encodeURIComponent(data.evidence_image);
-            setStageImage(evidenceStage, url, data.evidence_image, '');
-            const scoreStr = typeof data.evidence_score === 'number' ? data.evidence_score.toFixed(3) : '-';
-            evidenceMeta.textContent = (data.evidence_camera || 'Camera') + ' · ' +
-                (data.evidence_date || '') + ' ' + (data.evidence_time || '') +
+            const url = ev.evidence_data_url || ev.evidence_url || ('/detected_images/' + encodeURIComponent(ev.evidence_image));
+            setStageImage(evidenceStage, url, ev.evidence_image, '');
+            const scoreStr = typeof ev.evidence_score === 'number' ? ev.evidence_score.toFixed(3) : '-';
+            evidenceMeta.textContent = (ev.evidence_camera || 'Camera') + ' · ' +
+                (ev.evidence_date || '') + ' ' + (ev.evidence_time || '') +
                 ' · Score: ' + scoreStr;
-            evidenceOpen.href = url;
+            evidenceOpen.href = ev.evidence_url || url;
             evidenceDownload.href = url;
-            evidenceDownload.download = data.evidence_image;
+            evidenceDownload.download = ev.evidence_image;
             evidenceOpen.classList.remove('hidden');
             evidenceDownload.classList.remove('hidden');
         }
 
-        function startFeed() {
-            if (!feedOpen) {
-                videoFeed.src = '/video_feed?' + Date.now();
-                feedOpen = true;
+        function stopBrowserCamera() {
+            loopRunning = false;
+            if (mediaStream) {
+                mediaStream.getTracks().forEach(t => t.stop());
+                mediaStream = null;
+            }
+            cameraVideo.srcObject = null;
+            cameraVideo.classList.add('hidden');
+            overlayCanvas.classList.add('hidden');
+            flipCamBtn.classList.add('hidden');
+            const ctx = overlayCanvas.getContext('2d');
+            if (ctx) ctx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
+        }
+
+        function stopServerStream() {
+            if (serverPollTimer) {
+                clearInterval(serverPollTimer);
+                serverPollTimer = null;
+            }
+            serverVideoFeed.src = '';
+            serverVideoFeed.classList.add('hidden');
+        }
+
+        async function startBrowserCamera() {
+            stopServerStream();
+            cameraMode = 'browser';
+            showCamNotice('');
+            serverFallbackBtn.classList.toggle('hidden', isServerless);
+
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                showCamNotice(isServerless
+                    ? 'This browser cannot access the camera here. Open this site over HTTPS on a device with a webcam.'
+                    : 'Browser camera unavailable on this URL (requires HTTPS or localhost). Click "Use Server Camera" for local webcam.');
+                return false;
+            }
+
+            try {
+                stopBrowserCamera();
+                mediaStream = await navigator.mediaDevices.getUserMedia({
+                    video: { facingMode: facingMode, width: { ideal: 1280 }, height: { ideal: 720 } },
+                    audio: false
+                });
+                cameraVideo.srcObject = mediaStream;
+                cameraVideo.classList.remove('hidden');
+                overlayCanvas.classList.remove('hidden');
+                flipCamBtn.classList.remove('hidden');
+                await cameraVideo.play();
+                frameIndex = 0;
+                consecutiveMatches = 0;
+                lastFrameSentAt = performance.now();
+                loopRunning = true;
+                requestAnimationFrame(processNextBrowserFrame);
+                return true;
+            } catch (err) {
+                const reason = err && err.name === 'NotAllowedError'
+                    ? 'Camera permission denied. Allow camera access in your browser address bar and try again.'
+                    : 'Could not open device camera (' + ((err && err.message) || 'no camera found') + ').';
+                showCamNotice(isServerless ? reason : reason + ' You can also click "Use Server Camera".');
+                return false;
             }
         }
 
-        function stopFeed() {
-            if (feedOpen) {
-                videoFeed.src = '';
-                feedOpen = false;
+        function flipCamera() {
+            facingMode = facingMode === 'user' ? 'environment' : 'user';
+            if (sessionActive && cameraMode === 'browser') startBrowserCamera();
+        }
+
+        function startServerStream() {
+            if (isServerless) {
+                showCamNotice('Server-side USB cameras are not available on Vercel. Please allow browser camera access.');
+                return;
+            }
+            stopBrowserCamera();
+            cameraMode = 'server';
+            showCamNotice('');
+            serverFallbackBtn.classList.add('hidden');
+            serverVideoFeed.classList.remove('hidden');
+            serverVideoFeed.src = '/video_feed?' + Date.now();
+            if (!serverPollTimer) {
+                serverPollTimer = setInterval(pollServerStatus, 500);
+            }
+        }
+
+        function drawDetections(faces, fw, fh) {
+            if (!fw || !fh) return;
+            overlayCanvas.width = fw;
+            overlayCanvas.height = fh;
+            const ctx = overlayCanvas.getContext('2d');
+            ctx.clearRect(0, 0, fw, fh);
+            ctx.lineWidth = Math.max(2, Math.round(fw / 320));
+            ctx.font = 'bold ' + Math.max(14, Math.round(fw / 48)) + 'px Inter, sans-serif';
+            (faces || []).forEach(face => {
+                const [x, y, bw, bh] = face.box;
+                const color = face.is_match ? '#22c55e' : '#ef4444';
+                const label = face.is_match ? 'MATCH (' + face.score.toFixed(2) + ')' : face.score.toFixed(2);
+                ctx.strokeStyle = color;
+                ctx.strokeRect(x, y, bw, bh);
+                ctx.fillStyle = color;
+                ctx.fillText(label, x, Math.max(18, y - 6));
+            });
+        }
+
+        async function processNextBrowserFrame() {
+            if (!loopRunning || !sessionActive || cameraMode !== 'browser' || evidenceSaved) return;
+            if (cameraVideo.readyState < 2 || !cameraVideo.videoWidth) {
+                setTimeout(processNextBrowserFrame, 80);
+                return;
+            }
+
+            const vw = cameraVideo.videoWidth;
+            const vh = cameraVideo.videoHeight;
+            const targetW = Math.min(1280, vw);
+            const targetH = Math.round(vh * (targetW / vw));
+            captureCanvas.width = targetW;
+            captureCanvas.height = targetH;
+            const cctx = captureCanvas.getContext('2d');
+            cctx.drawImage(cameraVideo, 0, 0, targetW, targetH);
+
+            const blob = await new Promise(resolve => captureCanvas.toBlob(resolve, 'image/jpeg', 0.85));
+            if (!blob || !loopRunning || evidenceSaved) return;
+
+            frameIndex += 1;
+            const fd = new FormData();
+            fd.append('frame', blob, 'frame.jpg');
+            fd.append('mode', activeMode);
+            fd.append('deep_scan', String(deepScanEnabled));
+            fd.append('frame_index', String(frameIndex));
+            fd.append('consecutive_matches', String(consecutiveMatches));
+            fd.append('evidence_saved', String(evidenceSaved));
+            fd.append('camera_name', facingMode === 'environment' ? 'Rear Camera' : 'Browser Camera');
+            if (sessionId) fd.append('session_id', sessionId);
+            if (recordId) fd.append('record_id', recordId);
+            if (uploadedFilename) fd.append('uploaded_filename', uploadedFilename);
+            if (uploadedStoragePath) fd.append('uploaded_storage_path', uploadedStoragePath);
+            if (refImageNames.length) fd.append('reference_images', JSON.stringify(refImageNames));
+            if (refEmbeddings.length) fd.append('reference_embeddings', JSON.stringify(refEmbeddings));
+
+            try {
+                const res = await fetch('/recognize_frame', { method: 'POST', body: fd });
+                if (!res.ok) throw new Error('HTTP ' + res.status);
+                const data = await res.json();
+                if (!loopRunning) return;
+
+                consecutiveMatches = data.consecutive_matches || 0;
+                drawDetections(data.faces, data.frame_width, data.frame_height);
+
+                const now = performance.now();
+                const cycleMs = Math.max(1, now - lastFrameSentAt);
+                lastFrameSentAt = now;
+                const instFps = 1000 / cycleMs;
+                smoothFps = smoothFps ? (0.75 * smoothFps + 0.25 * instFps) : instFps;
+
+                liveTitle.textContent = 'Live Recognition Feed · ' + smoothFps.toFixed(1) + ' FPS (' +
+                    Math.round(data.latency_ms || 0) + ' ms) · Faces: ' + (data.detected_faces || 0);
+
+                if (data.evidence) {
+                    evidenceSaved = true;
+                    loopRunning = false;
+                    statusPill.textContent = 'Match Found';
+                    statusPill.className = 'pill matched';
+                    renderEvidence(data.evidence);
+                    loadRecords();
+                    return;
+                }
+                statusPill.textContent = 'Scanning · ' + (data.detected_faces || 0) + ' face(s)';
+                statusPill.className = 'pill scanning';
+            } catch (e) {
+                showCamNotice('Frame recognition error — retrying...');
+                setTimeout(processNextBrowserFrame, 400);
+                return;
+            }
+
+            if (loopRunning && !evidenceSaved) {
+                setTimeout(processNextBrowserFrame, 20);
             }
         }
 
@@ -583,11 +582,13 @@
             if (feedHiddenByUser) {
                 liveFeedBox.classList.add('hidden');
                 toggleFeedBtn.textContent = 'Show Feed';
-                stopFeed();
+                if (cameraMode === 'browser') stopBrowserCamera();
+                else serverVideoFeed.src = '';
             } else {
                 liveFeedBox.classList.remove('hidden');
                 toggleFeedBtn.textContent = 'Hide Feed';
-                startFeed();
+                if (cameraMode === 'browser' && sessionActive && !evidenceSaved) startBrowserCamera();
+                else if (cameraMode === 'server') serverVideoFeed.src = '/video_feed?' + Date.now();
             }
         }
 
@@ -601,8 +602,9 @@
 
             const formData = new FormData();
             images.forEach(f => formData.append('photo', f));
+            const labelEl = uploadZone.querySelector('strong');
+            labelEl.textContent = 'Processing image & starting camera...';
 
-            uploadZone.querySelector('strong').textContent = 'Processing image & starting recognition...';
             try {
                 const res = await fetch(endpoint, { method: 'POST', body: formData });
                 const data = await res.json();
@@ -610,18 +612,36 @@
                     showError(data.error || 'Upload failed.');
                     return;
                 }
+
+                const newUrls = images.map(f => URL.createObjectURL(f));
                 if (endpoint === '/upload') {
+                    revokeLocalPreviews();
+                    localPreviewUrls = newUrls;
+                    refImageNames = data.reference_images || images.map(f => f.name);
+                    refEmbeddings = data.reference_embeddings || [];
+                    sessionId = data.session_id || null;
+                    recordId = data.record_id || null;
+                    uploadedFilename = data.filename || refImageNames[0] || null;
+                    uploadedStoragePath = data.uploaded_storage_path || null;
+                    evidenceSaved = false;
+                    lastServerEvidence = null;
+                    sessionActive = true;
                     feedHiddenByUser = false;
                     liveFeedBox.classList.remove('hidden');
                     toggleFeedBtn.textContent = 'Hide Feed';
-                    videoFeed.src = '/video_feed?' + Date.now();
-                    feedOpen = true;
-                    lastEvidence = null;
+                    liveSection.classList.remove('hidden');
+                    statusPill.textContent = 'Scanning...';
+                    statusPill.className = 'pill scanning';
+                    renderEvidence(null);
+                    await startBrowserCamera();
+                } else {
+                    localPreviewUrls = localPreviewUrls.concat(newUrls);
+                    refImageNames = data.reference_images || refImageNames.concat(images.map(f => f.name));
+                    if (data.added_embeddings) {
+                        refEmbeddings = refEmbeddings.concat(data.added_embeddings);
+                    }
                 }
-                const refs = data.reference_images || [];
-                lastUploaded = refs[0] || data.filename || lastUploaded;
-                lastRefCount = refs.length;
-                renderUploaded(lastUploaded, refs);
+                renderUploaded(localPreviewUrls, refImageNames);
                 if (data.skipped && data.skipped.length) {
                     showError('Skipped: ' + data.skipped.join('; '));
                 }
@@ -629,21 +649,34 @@
             } catch (e) {
                 showError('Network error while uploading image.');
             } finally {
-                uploadZone.querySelector('strong').textContent = 'Upload image to start recognition';
+                labelEl.textContent = 'Upload image to start recognition';
             }
         }
 
         async function resetSession() {
             showError('');
-            await fetch('/reset', { method: 'POST' });
-            stopFeed();
+            showCamNotice('');
+            sessionActive = false;
+            evidenceSaved = false;
+            refEmbeddings = [];
+            refImageNames = [];
+            sessionId = null;
+            recordId = null;
+            uploadedFilename = null;
+            uploadedStoragePath = null;
+            lastServerEvidence = null;
+            consecutiveMatches = 0;
+            frameIndex = 0;
+            smoothFps = 0;
+            stopBrowserCamera();
+            stopServerStream();
+            revokeLocalPreviews();
             liveSection.classList.add('hidden');
-            lastUploaded = null;
-            lastRefCount = 0;
-            lastEvidence = null;
-            feedHiddenByUser = false;
-            renderUploaded(null, []);
-            renderEvidence({ active: false, evidence_image: null });
+            statusPill.textContent = 'Waiting';
+            statusPill.className = 'pill';
+            renderUploaded([], []);
+            renderEvidence(null);
+            await fetch('/reset', { method: 'POST' }).catch(() => {});
             loadRecords();
         }
 
@@ -707,7 +740,6 @@
                 rows.forEach(row => {
                     const item = document.createElement('div');
                     item.className = 'record-row';
-
                     item.appendChild(makeThumb(row.uploaded_image_url, 'No upload'));
                     item.appendChild(makeThumb(row.evidence_image_url, 'No match'));
 
@@ -721,7 +753,6 @@
                     const details = document.createElement('span');
                     const ts = (row.matched_at || row.created_at || '').replace('T', ' ').slice(0, 19);
                     details.textContent = (row.evidence_camera || 'Camera') + (ts ? ' · ' + ts : '');
-
                     info.append(title, details);
                     item.appendChild(info);
 
@@ -744,7 +775,6 @@
                         actions.appendChild(evLink);
                     }
                     item.appendChild(actions);
-
                     recordsList.appendChild(item);
                 });
             } catch (e) {
@@ -756,54 +786,48 @@
             }
         }
 
-        async function pollStatus() {
+        async function pollServerStatus() {
+            if (cameraMode !== 'server') return;
             try {
                 const res = await fetch('/status');
                 const data = await res.json();
                 updateDbBadge(data.supabase);
-
-                if (!data.active) {
-                    statusPill.textContent = 'Waiting';
-                    statusPill.className = 'pill';
-                    liveSection.classList.add('hidden');
-                    stopFeed();
-                } else if (data.evidence_image || data.image_found) {
+                const perf = data.latency_ms ? ' · ' + (data.fps || 0).toFixed(1) + ' FPS (' + Math.round(data.latency_ms) + ' ms)' : '';
+                liveTitle.textContent = 'Server Camera Feed' + perf + ' · Faces: ' + (data.detected_faces || 0);
+                if (data.evidence_image || data.image_found) {
                     statusPill.textContent = 'Match Found';
                     statusPill.className = 'pill matched';
-                    liveSection.classList.remove('hidden');
-                    const perf = data.latency_ms ? ' · ' + data.fps.toFixed(1) + ' FPS (' + Math.round(data.latency_ms) + ' ms)' : '';
-                    liveTitle.textContent = 'Live Recognition Feed' + perf + ' · Faces: ' + (data.detected_faces || 0);
-                } else {
+                } else if (data.active) {
                     statusPill.textContent = 'Scanning · ' + (data.detected_faces || 0) + ' face(s)';
                     statusPill.className = 'pill scanning';
-                    liveSection.classList.remove('hidden');
-                    const perf = data.latency_ms ? ' · ' + data.fps.toFixed(1) + ' FPS (' + Math.round(data.latency_ms) + ' ms)' : '';
-                    liveTitle.textContent = 'Live Recognition Feed' + perf + ' · Faces: ' + (data.detected_faces || 0);
-                    if (!feedHiddenByUser) startFeed();
                 }
-
-                const refs = data.reference_images || [];
-                if (data.uploaded_image !== lastUploaded || refs.length !== lastRefCount) {
-                    lastUploaded = data.uploaded_image;
-                    lastRefCount = refs.length;
-                    renderUploaded(lastUploaded, refs);
-                }
-
-                if (data.evidence_image !== lastEvidence) {
-                    lastEvidence = data.evidence_image;
+                if (data.evidence_image && data.evidence_image !== lastServerEvidence) {
+                    lastServerEvidence = data.evidence_image;
                     renderEvidence(data);
-                    if (data.evidence_image) {
-                        setTimeout(loadRecords, 800);
-                    }
-                } else if (!data.evidence_image) {
-                    setStageImage(evidenceStage, null, '', data.active ? 'Scanning camera for matching face...' : 'Waiting for match evidence...');
+                    setTimeout(loadRecords, 800);
                 }
-            } catch (e) { }
+            } catch (e) {}
         }
 
-        loadRecords();
-        pollStatus();
-        setInterval(pollStatus, 500);
+        async function init() {
+            try {
+                const res = await fetch('/status');
+                const data = await res.json();
+                isServerless = Boolean(data.serverless);
+                if (data.mode) activeMode = data.mode;
+                if (typeof data.crowd_deep_scan === 'boolean') deepScanEnabled = data.crowd_deep_scan;
+                updateDbBadge(data.supabase);
+            } catch (e) {}
+            loadRecords();
+        }
+
+        window.addEventListener('beforeunload', () => {
+            stopBrowserCamera();
+            stopServerStream();
+            revokeLocalPreviews();
+        });
+
+        init();
     </script>
 </body>
 

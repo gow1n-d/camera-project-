@@ -1,8 +1,10 @@
 from flask import Flask, request, jsonify, render_template, Response, send_from_directory
 from flask_cors import CORS
 import os
+import json
 import cv2
 import time
+import base64
 import uuid
 import threading
 import datetime
@@ -21,7 +23,8 @@ except Exception as e:
 app = Flask(__name__)
 CORS(app)
 
-BASE_STORAGE_DIR = '/tmp' if os.environ.get('VERCEL') else os.path.dirname(os.path.abspath(__file__))
+IS_VERCEL = bool(os.environ.get('VERCEL'))
+BASE_STORAGE_DIR = '/tmp' if IS_VERCEL else os.path.dirname(os.path.abspath(__file__))
 app.config['UPLOAD_FOLDER'] = os.path.join(BASE_STORAGE_DIR, 'uploads')
 app.config['DETECTED_FOLDER'] = os.path.join(BASE_STORAGE_DIR, 'detected_images')
 os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
@@ -192,7 +195,7 @@ def draw_face_inset(canvas, source_frame, face_box):
 def _sync_evidence_to_supabase(snapshot):
     """Upload captured evidence JPEG to Supabase Storage and update/insert the DB record."""
     if not supabase_store.enabled:
-        return
+        return None
     try:
         ev_remote = supabase_store.upload_image(
             snapshot['filepath'],
@@ -226,70 +229,117 @@ def _sync_evidence_to_supabase(snapshot):
         if ev_remote and camera_state['session_id'] == snapshot['session_id']:
             camera_state['evidence_storage_path'] = ev_remote
         get_cached_supabase_status(force=True)
+        return ev_remote
     except Exception as e:
         print(f"[SUPABASE] Evidence sync error: {e}")
+        return None
 
-def save_evidence_image(frame, camera_name, score, face_box=None, face_count=1):
+def render_evidence_image(frame, camera_name, score, face_box=None, face_count=1, now=None):
+    """Render annotated HD evidence JPEG array + metadata dict without mutating input frame."""
+    if now is None:
+        now = time.time()
+    timestamp_str = time.strftime("%H:%M:%S", time.localtime(now))
+    date_str = time.strftime("%Y-%m-%d", time.localtime(now))
+    filename = f"detected_{uuid.uuid4().hex[:8]}_{int(now)}.jpg"
+
+    evidence_frame = frame.copy()
+    h, w = evidence_frame.shape[:2]
+
+    # Highlight only the matched face so the evidence image stays clean and unobstructed.
+    if face_box is not None:
+        x, y, bw, bh = face_box
+        cv2.rectangle(evidence_frame, (x, y), (x + bw, y + bh), (0, 255, 0), 2)
+        label_y = y - 10 if y > 24 else min(h - 40, y + bh + 22)
+        cv2.putText(evidence_frame, f"MATCH ({float(score):.2f})", (x, label_y),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 255, 0), 2, cv2.LINE_AA)
+        draw_face_inset(evidence_frame, frame, face_box)
+
+    bar_height = 38 if h >= 700 else 32
+    bar_top = max(0, h - bar_height)
+    font_scale = 0.62 if h >= 700 else 0.52
+    label = f"{camera_name} | {date_str} {timestamp_str} | Score: {float(score):.2f} | Faces: {face_count}"
+    cv2.rectangle(evidence_frame, (0, bar_top), (w, h), (0, 0, 0), -1)
+    cv2.putText(evidence_frame, label, (12, max(16, h - 11)),
+                cv2.FONT_HERSHEY_SIMPLEX, font_scale, (0, 255, 0), 1, cv2.LINE_AA)
+
+    meta = {
+        'filename': filename,
+        'time': timestamp_str,
+        'date': date_str,
+        'camera': camera_name,
+        'score': round(float(score), 3),
+        'face_count': int(face_count),
+        'width': w,
+        'height': h,
+    }
+    return evidence_frame, meta
+
+def save_evidence_image(frame, camera_name, score, face_box=None, face_count=1,
+                        sync_now=None, override_context=None, allow_stateless=False):
     """Save a clean, high-quality matched frame (with zoomed face inset) once per session."""
+    if sync_now is None:
+        sync_now = IS_VERCEL
     sync_snapshot = None
     filename = None
+    meta = None
+    jpeg_bytes = None
     with evidence_lock:
-        if camera_state['evidence_image'] is not None:
+        if not allow_stateless and camera_state['evidence_image'] is not None:
             return None
 
-        now = time.time()
-        timestamp_str = time.strftime("%H:%M:%S", time.localtime(now))
-        date_str = time.strftime("%Y-%m-%d", time.localtime(now))
-        filename = f"detected_{uuid.uuid4().hex[:8]}_{int(now)}.jpg"
+        evidence_frame, meta = render_evidence_image(frame, camera_name, score, face_box, face_count)
+        filename = meta['filename']
         filepath = os.path.join(app.config['DETECTED_FOLDER'], filename)
 
-        evidence_frame = frame.copy()
-        h, w = evidence_frame.shape[:2]
-
-        # Highlight only the matched face so the evidence image stays clean and unobstructed.
-        if face_box is not None:
-            x, y, bw, bh = face_box
-            cv2.rectangle(evidence_frame, (x, y), (x + bw, y + bh), (0, 255, 0), 2)
-            label_y = y - 10 if y > 24 else min(h - 40, y + bh + 22)
-            cv2.putText(evidence_frame, f"MATCH ({float(score):.2f})", (x, label_y),
-                        cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 255, 0), 2, cv2.LINE_AA)
-            draw_face_inset(evidence_frame, frame, face_box)
-
-        bar_height = 38 if h >= 700 else 32
-        bar_top = max(0, h - bar_height)
-        font_scale = 0.62 if h >= 700 else 0.52
-        label = f"{camera_name} | {date_str} {timestamp_str} | Score: {float(score):.2f} | Faces: {face_count}"
-        cv2.rectangle(evidence_frame, (0, bar_top), (w, h), (0, 0, 0), -1)
-        cv2.putText(evidence_frame, label, (12, max(16, h - 11)),
-                    cv2.FONT_HERSHEY_SIMPLEX, font_scale, (0, 255, 0), 1, cv2.LINE_AA)
-
-        if not cv2.imwrite(filepath, evidence_frame, [int(cv2.IMWRITE_JPEG_QUALITY), 95]):
-            print(f"[EVIDENCE] Failed to save image: {filepath}")
+        ok, enc = cv2.imencode('.jpg', evidence_frame, [int(cv2.IMWRITE_JPEG_QUALITY), 95])
+        if not ok:
+            print(f"[EVIDENCE] Failed to encode image: {filepath}")
+            return None
+        jpeg_bytes = enc.tobytes()
+        try:
+            with open(filepath, 'wb') as fh:
+                fh.write(jpeg_bytes)
+        except OSError as e:
+            print(f"[EVIDENCE] Failed to write image {filepath}: {e}")
             return None
 
         camera_state['evidence_image'] = filename
-        camera_state['evidence_time'] = timestamp_str
-        camera_state['evidence_date'] = date_str
+        camera_state['evidence_time'] = meta['time']
+        camera_state['evidence_date'] = meta['date']
         camera_state['evidence_camera'] = camera_name
-        camera_state['evidence_score'] = round(float(score), 3)
-        primary_up = camera_state['uploaded_image']
+        camera_state['evidence_score'] = meta['score']
+        ctx = override_context or {}
+        primary_up = ctx.get('uploaded_filename') or camera_state['uploaded_image']
         sync_snapshot = {
-            'record_id': camera_state['record_id'],
-            'session_id': camera_state['session_id'],
+            'record_id': ctx.get('record_id') or camera_state['record_id'],
+            'session_id': ctx.get('session_id') or camera_state['session_id'],
             'filepath': filepath,
             'filename': filename,
             'camera_name': camera_name,
             'score': float(score),
             'face_count': face_count,
             'uploaded_filename': primary_up,
-            'uploaded_storage_path': camera_state['uploaded_storage_paths'].get(primary_up) if primary_up else None,
-            'reference_images': list(camera_state['reference_images']),
-            'mode': camera_state['mode'],
+            'uploaded_storage_path': ctx.get('uploaded_storage_path') or (
+                camera_state['uploaded_storage_paths'].get(primary_up) if primary_up else None
+            ),
+            'reference_images': ctx.get('reference_images') or list(camera_state['reference_images']),
+            'mode': ctx.get('mode') or camera_state['mode'],
         }
-        print(f"[EVIDENCE] Saved {filepath} ({w}x{h}, {camera_name}, score={float(score):.3f}, faces={face_count})")
+        print(f"[EVIDENCE] Saved {filepath} ({meta['width']}x{meta['height']}, {camera_name}, score={meta['score']:.3f}, faces={face_count})")
 
+    ev_remote = None
     if sync_snapshot and supabase_store.enabled:
-        threading.Thread(target=_sync_evidence_to_supabase, args=(sync_snapshot,), daemon=True).start()
+        if sync_now:
+            ev_remote = _sync_evidence_to_supabase(sync_snapshot)
+        else:
+            threading.Thread(target=_sync_evidence_to_supabase, args=(sync_snapshot,), daemon=True).start()
+
+    if allow_stateless:
+        return {
+            **meta,
+            'jpeg_bytes': jpeg_bytes,
+            'storage_path': ev_remote,
+        }
     return filename
 
 def clear_evidence_state():
@@ -628,8 +678,11 @@ def upload():
         'message': f'Registered {len(saved_names)} target photo(s) ({len(new_embeddings)} angle/lighting variants). Camera started.',
         'filename': saved_names[0],
         'reference_images': saved_names,
+        'reference_embeddings': [np.asarray(e, dtype=np.float32).tolist() for e in new_embeddings],
+        'uploaded_storage_path': storage_paths.get(saved_names[0]),
         'session_id': session_id,
         'record_id': record_id,
+        'serverless': IS_VERCEL,
         'skipped': skipped
     })
 
@@ -676,7 +729,181 @@ def add_reference():
         'status': 'ok',
         'message': f'Added {len(saved_names)} photo(s). Total target photos: {len(camera_state["reference_images"])}.',
         'reference_images': camera_state['reference_images'],
+        'added_embeddings': [np.asarray(e, dtype=np.float32).tolist() for e in new_embeddings],
         'skipped': skipped
+    })
+
+def _parse_reference_embeddings(raw_json):
+    """Validate client-supplied stateless SFace embeddings (list of 128-D float vectors)."""
+    if not raw_json:
+        return None
+    try:
+        parsed = json.loads(raw_json) if isinstance(raw_json, str) else raw_json
+    except ValueError:
+        return None
+    if not isinstance(parsed, list) or not parsed:
+        return None
+    bank = []
+    for vec in parsed[:64]:
+        arr = np.asarray(vec, dtype=np.float32)
+        if arr.ndim == 1:
+            arr = arr.reshape(1, -1)
+        if arr.shape != (1, 128) or not np.all(np.isfinite(arr)):
+            continue
+        bank.append(arr)
+    return bank if bank else None
+
+@app.route('/recognize_frame', methods=['POST'])
+def recognize_frame():
+    """Stateless single-frame recognition for browser webcam (works on Vercel HTTPS and locally)."""
+    t0 = time.perf_counter()
+    if 'frame' not in request.files:
+        return jsonify({'error': 'No frame provided'}), 400
+    raw_bytes = request.files['frame'].read()
+    if not raw_bytes:
+        return jsonify({'error': 'Empty frame'}), 400
+
+    np_buf = np.frombuffer(raw_bytes, dtype=np.uint8)
+    frame = cv2.imdecode(np_buf, cv2.IMREAD_COLOR)
+    if frame is None:
+        return jsonify({'error': 'Invalid frame image'}), 400
+
+    raw_frame = frame.copy()
+    h, w = frame.shape[:2]
+
+    ref_bank = _parse_reference_embeddings(request.form.get('reference_embeddings'))
+    if not ref_bank:
+        ref_bank = camera_state['reference_embeddings']
+
+    mode = str(request.form.get('mode') or camera_state['mode'])
+    if mode not in MATCH_MODES:
+        mode = camera_state['mode']
+    threshold = MATCH_MODES[mode]
+    deep_scan_raw = request.form.get('deep_scan')
+    deep_scan = camera_state['crowd_deep_scan'] if deep_scan_raw is None else (str(deep_scan_raw).lower() in ('1', 'true', 'yes'))
+    evidence_saved = str(request.form.get('evidence_saved', 'false')).lower() in ('1', 'true', 'yes')
+    camera_name = (request.form.get('camera_name') or 'Browser Camera').strip()[:48] or 'Browser Camera'
+    try:
+        frame_index = int(request.form.get('frame_index', '1'))
+    except ValueError:
+        frame_index = 1
+    try:
+        consecutive_in = max(0, int(request.form.get('consecutive_matches', '0')))
+    except ValueError:
+        consecutive_in = 0
+
+    faces_out = []
+    best_match_score = None
+    best_match_box = None
+    found_match = False
+
+    if face_rec:
+        slot = frame_index % 18
+        run_deep = deep_scan and not evidence_saved
+        detections = face_rec.detect_crowd_faces(
+            frame,
+            deep_scan=deep_scan,
+            include_full_res=run_deep and (slot in (3, 9, 15)),
+            include_tiles=run_deep and (slot == 6),
+            include_rotation=run_deep and (slot == 12),
+        )
+        for det in detections:
+            x, y, bw, bh = det['box']
+            if ref_bank:
+                is_match, score = face_rec.match_against_bank(det['embeddings'], ref_bank, threshold)
+                if is_match:
+                    found_match = True
+                    if best_match_score is None or score > best_match_score:
+                        best_match_score = float(score)
+                        best_match_box = (x, y, bw, bh)
+                faces_out.append({
+                    'box': [int(x), int(y), int(bw), int(bh)],
+                    'score': round(float(score), 3),
+                    'is_match': bool(is_match),
+                })
+            else:
+                faces_out.append({
+                    'box': [int(x), int(y), int(bw), int(bh)],
+                    'score': 0.0,
+                    'is_match': False,
+                })
+
+    consecutive_out = consecutive_in + 1 if (found_match and best_match_score is not None) else 0
+    confirmed = bool(
+        found_match and best_match_score is not None and (
+            consecutive_out >= CONFIRM_FRAMES_REQUIRED or best_match_score >= threshold + 0.10
+        )
+    )
+
+    evidence_payload = None
+    if confirmed and not evidence_saved and best_match_score is not None:
+        ref_imgs_raw = request.form.get('reference_images')
+        ref_imgs = []
+        if ref_imgs_raw:
+            try:
+                parsed_imgs = json.loads(ref_imgs_raw)
+                if isinstance(parsed_imgs, list):
+                    ref_imgs = [str(x) for x in parsed_imgs[:20]]
+            except ValueError:
+                pass
+        ctx = {
+            'session_id': request.form.get('session_id') or camera_state['session_id'],
+            'record_id': request.form.get('record_id') or camera_state['record_id'],
+            'uploaded_filename': request.form.get('uploaded_filename') or camera_state['uploaded_image'],
+            'uploaded_storage_path': request.form.get('uploaded_storage_path') or None,
+            'reference_images': ref_imgs or list(camera_state['reference_images']),
+            'mode': mode,
+        }
+        saved = save_evidence_image(
+            raw_frame,
+            camera_name,
+            best_match_score,
+            best_match_box,
+            len(faces_out),
+            sync_now=IS_VERCEL,
+            override_context=ctx,
+            allow_stateless=True,
+        )
+        if isinstance(saved, dict):
+            ev_url = f"/detected_images/{saved['filename']}"
+            ev_data_url = None
+            if IS_VERCEL:
+                ev_data_url = 'data:image/jpeg;base64,' + base64.b64encode(saved['jpeg_bytes']).decode('ascii')
+                if saved.get('storage_path'):
+                    signed = supabase_store.get_signed_urls([saved['storage_path']])
+                    if signed.get(saved['storage_path']):
+                        ev_url = signed[saved['storage_path']]
+                else:
+                    ev_url = ev_data_url
+            evidence_payload = {
+                'evidence_image': saved['filename'],
+                'evidence_url': ev_url,
+                'evidence_data_url': ev_data_url,
+                'evidence_camera': saved['camera'],
+                'evidence_date': saved['date'],
+                'evidence_time': saved['time'],
+                'evidence_score': saved['score'],
+                'face_count': saved['face_count'],
+            }
+
+    camera_state['detected_faces'] = len(faces_out)
+    camera_state['image_found'] = confirmed
+    if best_match_score is not None:
+        camera_state['match_score'] = best_match_score
+    latency_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+    camera_state['latency_ms'] = latency_ms
+
+    return jsonify({
+        'faces': faces_out,
+        'detected_faces': len(faces_out),
+        'matched': found_match,
+        'confirmed': confirmed,
+        'best_score': round(float(best_match_score), 3) if best_match_score is not None else 0.0,
+        'consecutive_matches': consecutive_out,
+        'frame_width': w,
+        'frame_height': h,
+        'latency_ms': latency_ms,
+        'evidence': evidence_payload,
     })
 
 @app.route('/set_settings', methods=['POST'])
@@ -947,6 +1174,7 @@ def status():
         'session_id': camera_state['session_id'],
         'record_id': camera_state['record_id'],
         'supabase': get_cached_supabase_status(),
+        'serverless': IS_VERCEL,
         'multi_camera_count': len(multi_cameras)
     })
 
