@@ -66,8 +66,9 @@ def _box_overlap(a, b):
 
 class FaceRecognition:
     def __init__(self):
-        self.detector_path = os.path.join("models", "face_detection_yunet_2023mar.onnx")
-        self.recognizer_path = os.path.join("models", "face_recognition_sface_2021dec.onnx")
+        base_dir = os.path.dirname(os.path.abspath(__file__))
+        self.detector_path = os.path.join(base_dir, "models", "face_detection_yunet_2023mar.onnx")
+        self.recognizer_path = os.path.join(base_dir, "models", "face_recognition_sface_2021dec.onnx")
 
         if not os.path.exists(self.detector_path) or not os.path.exists(self.recognizer_path):
             raise FileNotFoundError("Model files not found. Please run download_models.py")

@@ -18,8 +18,9 @@ except Exception as e:
 app = Flask(__name__)
 CORS(app)
 
-app.config['UPLOAD_FOLDER'] = 'uploads'
-app.config['DETECTED_FOLDER'] = 'detected_images'
+BASE_STORAGE_DIR = '/tmp' if os.environ.get('VERCEL') else os.path.dirname(os.path.abspath(__file__))
+app.config['UPLOAD_FOLDER'] = os.path.join(BASE_STORAGE_DIR, 'uploads')
+app.config['DETECTED_FOLDER'] = os.path.join(BASE_STORAGE_DIR, 'detected_images')
 os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
 os.makedirs(app.config['DETECTED_FOLDER'], exist_ok=True)
 
