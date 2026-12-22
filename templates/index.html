@@ -4,8 +4,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Face Detection</title>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+    <title>Person Finder Dashboard</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <style>
         * {
             margin: 0;
@@ -15,948 +15,795 @@
 
         body {
             font-family: 'Inter', sans-serif;
-            background: linear-gradient(135deg, #1a1a2e, #16213e);
+            background: #0f172a;
+            color: #e2e8f0;
             min-height: 100vh;
-            color: #fff;
-            padding: 20px;
+            padding: 24px 16px 48px;
         }
 
         .container {
-            max-width: 900px;
+            max-width: 1080px;
             margin: 0 auto;
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
         }
 
-        header {
+        .topbar {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 12px;
+            flex-wrap: wrap;
+        }
+
+        .brand h1 {
+            font-size: 1.45rem;
+            font-weight: 700;
+            color: #f8fafc;
+        }
+
+        .brand p {
+            font-size: 0.85rem;
+            color: #94a3b8;
+            margin-top: 2px;
+        }
+
+        .topbar-actions {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+
+        .pill {
+            padding: 6px 12px;
+            border-radius: 999px;
+            font-size: 0.78rem;
+            font-weight: 600;
+            border: 1px solid rgba(148, 163, 184, 0.25);
+            background: rgba(30, 41, 59, 0.8);
+            color: #cbd5e1;
+        }
+
+        .pill.scanning {
+            border-color: rgba(56, 189, 248, 0.5);
+            color: #38bdf8;
+        }
+
+        .pill.matched {
+            border-color: rgba(34, 197, 94, 0.6);
+            background: rgba(34, 197, 94, 0.12);
+            color: #4ade80;
+        }
+
+        .pill.warn {
+            border-color: rgba(250, 204, 21, 0.45);
+            color: #facc15;
+        }
+
+        .btn {
+            padding: 8px 14px;
+            border-radius: 8px;
+            border: 1px solid rgba(148, 163, 184, 0.25);
+            background: #1e293b;
+            color: #f1f5f9;
+            font-size: 0.82rem;
+            font-weight: 600;
+            cursor: pointer;
+            text-decoration: none;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .btn:hover {
+            background: #334155;
+        }
+
+        .btn-primary {
+            background: #22c55e;
+            border-color: #22c55e;
+            color: #052e16;
+        }
+
+        .btn-primary:hover {
+            background: #16a34a;
+        }
+
+        .card {
+            background: #1e293b;
+            border: 1px solid rgba(148, 163, 184, 0.16);
+            border-radius: 14px;
+            padding: 20px;
+        }
+
+        .card-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 10px;
+            margin-bottom: 14px;
+            flex-wrap: wrap;
+        }
+
+        .card-title {
+            font-size: 0.95rem;
+            font-weight: 600;
+            color: #f8fafc;
+        }
+
+        .upload-zone {
+            border: 2px dashed rgba(56, 189, 248, 0.45);
+            border-radius: 12px;
+            padding: 28px 20px;
             text-align: center;
-            padding: 25px 0;
+            cursor: pointer;
+            transition: background 0.15s, border-color 0.15s;
         }
 
-        h1 {
-            font-size: 2rem;
-            background: linear-gradient(90deg, #00d4ff, #00ff88);
-            -webkit-background-clip: text;
-            -webkit-text-fill-color: transparent;
+        .upload-zone:hover,
+        .upload-zone.dragover {
+            border-color: #38bdf8;
+            background: rgba(56, 189, 248, 0.08);
         }
 
-        .grid {
+        .upload-zone strong {
+            display: block;
+            font-size: 1rem;
+            color: #f8fafc;
+        }
+
+        .upload-zone span {
+            display: block;
+            font-size: 0.84rem;
+            color: #94a3b8;
+            margin-top: 6px;
+        }
+
+        .hidden {
+            display: none !important;
+        }
+
+        .compare-grid {
             display: grid;
             grid-template-columns: 1fr 1fr;
             gap: 20px;
         }
 
-        @media (max-width: 700px) {
-            .grid {
+        @media (max-width: 760px) {
+            .compare-grid {
                 grid-template-columns: 1fr;
             }
         }
 
-        .card {
-            background: rgba(255, 255, 255, 0.05);
-            border-radius: 16px;
-            padding: 20px;
-            border: 1px solid rgba(255, 255, 255, 0.1);
-        }
-
-        .card-title {
-            font-size: 1rem;
-            font-weight: 600;
-            margin-bottom: 15px;
-            color: #00d4ff;
-            display: flex;
-            align-items: center;
-            gap: 8px;
-        }
-
-        .full-width {
-            grid-column: 1 / -1;
-        }
-
-        /* Upload Area */
-        .upload-area {
-            border: 2px dashed rgba(0, 212, 255, 0.4);
-            border-radius: 12px;
-            padding: 30px;
-            text-align: center;
-            cursor: pointer;
-            transition: all 0.3s;
-        }
-
-        .upload-area:hover {
-            border-color: #00d4ff;
-            background: rgba(0, 212, 255, 0.1);
-        }
-
-        .upload-area p {
-            color: #888;
-            margin-top: 8px;
-        }
-
-        #file-input {
-            display: none;
-        }
-
-        .uploaded-info {
-            margin-top: 12px;
-            padding: 12px;
-            background: rgba(0, 255, 136, 0.1);
-            border-radius: 8px;
-            display: none;
-            align-items: center;
-            gap: 12px;
-        }
-
-        .uploaded-info.active {
-            display: flex;
-        }
-
-        .uploaded-info img {
-            height: 50px;
-            border-radius: 6px;
-        }
-
-        .uploaded-info span {
-            color: #00ff88;
-            font-weight: 600;
-            font-size: 0.9rem;
-        }
-
-        /* IP Camera Section */
-        .ip-section {
-            display: flex;
-            gap: 10px;
-        }
-
-        .ip-section input {
-            flex: 1;
-            padding: 12px 15px;
-            border: 1px solid rgba(255, 255, 255, 0.2);
+        .image-stage {
+            width: 100%;
+            aspect-ratio: 16 / 10;
+            background: #0f172a;
+            border: 1px solid rgba(148, 163, 184, 0.14);
             border-radius: 10px;
-            background: rgba(255, 255, 255, 0.05);
-            color: #fff;
-            font-size: 0.95rem;
-        }
-
-        .ip-section input::placeholder {
-            color: #666;
-        }
-
-        .ip-section input:focus {
-            outline: none;
-            border-color: #00d4ff;
-        }
-
-        .btn {
-            padding: 12px 20px;
-            border: none;
-            border-radius: 10px;
-            font-size: 0.9rem;
-            font-weight: 600;
-            cursor: pointer;
-            transition: all 0.2s;
-        }
-
-        .btn-primary {
-            background: linear-gradient(135deg, #00d4ff, #00ff88);
-            color: #1a1a2e;
-        }
-
-        .btn-primary:hover {
-            transform: translateY(-2px);
-        }
-
-        .btn-secondary {
-            background: rgba(255, 255, 255, 0.1);
-            color: #fff;
-            border: 1px solid rgba(255, 255, 255, 0.2);
-        }
-
-        .ip-status {
-            margin-top: 10px;
-            font-size: 0.85rem;
-            color: #888;
-        }
-
-        .ip-status.connected {
-            color: #00ff88;
-        }
-
-        /* Video Section */
-        .video-container {
-            position: relative;
-            border-radius: 12px;
             overflow: hidden;
-            background: #000;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: #64748b;
+            font-size: 0.88rem;
+            text-align: center;
+            padding: 12px;
         }
 
-        .video-container img {
+        .image-stage img {
+            width: 100%;
+            height: 100%;
+            object-fit: contain;
+            display: block;
+        }
+
+        .meta-row {
+            margin-top: 12px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 10px;
+            flex-wrap: wrap;
+            font-size: 0.82rem;
+            color: #94a3b8;
+        }
+
+        .thumb-strip {
+            margin-top: 10px;
+            display: flex;
+            gap: 8px;
+            flex-wrap: wrap;
+            align-items: center;
+        }
+
+        .thumb-strip img {
+            width: 44px;
+            height: 44px;
+            object-fit: cover;
+            border-radius: 6px;
+            border: 1px solid rgba(148, 163, 184, 0.3);
+            cursor: pointer;
+        }
+
+        .live-feed-box {
+            width: 100%;
+            max-width: 680px;
+            margin: 0 auto;
+            border-radius: 10px;
+            overflow: hidden;
+            background: #020617;
+            border: 1px solid rgba(56, 189, 248, 0.35);
+        }
+
+        .live-feed-box img {
             width: 100%;
             display: block;
         }
 
-        .controls {
-            margin-top: 12px;
+        .notice {
+            padding: 10px 14px;
+            border-radius: 8px;
+            background: rgba(250, 204, 21, 0.1);
+            border: 1px solid rgba(250, 204, 21, 0.35);
+            color: #fde68a;
+            font-size: 0.82rem;
+            margin-bottom: 14px;
+        }
+
+        .records-list {
             display: flex;
+            flex-direction: column;
             gap: 10px;
         }
 
-        /* Output Status Section */
-        .output-section {
+        .record-row {
+            display: grid;
+            grid-template-columns: 96px 96px 1fr auto;
+            gap: 14px;
+            align-items: center;
+            padding: 10px 12px;
+            background: #0f172a;
+            border: 1px solid rgba(148, 163, 184, 0.14);
+            border-radius: 10px;
+        }
+
+        @media (max-width: 680px) {
+            .record-row {
+                grid-template-columns: 72px 72px 1fr;
+            }
+            .record-actions {
+                grid-column: 1 / -1;
+            }
+        }
+
+        .record-thumb {
+            width: 96px;
+            height: 64px;
+            border-radius: 6px;
+            background: #1e293b;
+            overflow: hidden;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 0.72rem;
+            color: #64748b;
+        }
+
+        @media (max-width: 680px) {
+            .record-thumb {
+                width: 72px;
+                height: 54px;
+            }
+        }
+
+        .record-thumb img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            display: block;
+        }
+
+        .record-info {
+            font-size: 0.83rem;
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            min-width: 0;
+        }
+
+        .record-info strong {
+            color: #f1f5f9;
+        }
+
+        .record-info span {
+            color: #94a3b8;
+        }
+
+        .record-actions {
+            display: flex;
+            gap: 6px;
+            flex-wrap: wrap;
+        }
+
+        .empty-text {
             text-align: center;
+            padding: 20px;
+            color: #64748b;
+            font-size: 0.86rem;
         }
 
-        .status-box {
-            padding: 30px;
-            border-radius: 12px;
-            background: rgba(255, 255, 255, 0.03);
-            border: 2px solid rgba(255, 255, 255, 0.1);
-            transition: all 0.3s;
-        }
-
-        .status-box.found {
-            background: rgba(0, 255, 136, 0.1);
-            border-color: #00ff88;
-        }
-
-        .status-icon {
-            font-size: 3rem;
-            margin-bottom: 10px;
-        }
-
-        .status-text {
-            font-size: 1.5rem;
-            font-weight: 700;
-        }
-
-        .status-text.found {
-            color: #00ff88;
-        }
-
-        .status-text.waiting {
-            color: #888;
-        }
-
-        .status-text.scanning {
-            color: #00d4ff;
-        }
-
-        .status-detail {
+        .error-text {
+            color: #f87171;
+            font-size: 0.84rem;
             margin-top: 10px;
-            font-size: 0.9rem;
-            color: #888;
-        }
-
-        /* Camera type indicator */
-        .camera-type {
-            margin-top: 10px;
-            padding: 8px 15px;
-            background: rgba(0, 0, 0, 0.3);
-            border-radius: 8px;
-            font-size: 0.85rem;
-            display: inline-block;
-        }
-
-        .camera-type.ip {
-            color: #ffd93d;
-        }
-
-        .camera-type.device {
-            color: #00d4ff;
+            text-align: center;
         }
     </style>
 </head>
 
 <body>
     <div class="container">
-        <header>
-            <h1>Face Detection System</h1>
+        <!-- Header -->
+        <header class="topbar">
+            <div class="brand">
+                <h1>Person Finder</h1>
+                <p>Upload a target image to start recognition and capture evidence</p>
+            </div>
+            <div class="topbar-actions">
+                <span class="pill" id="statusPill">Waiting</span>
+                <span class="pill" id="dbPill">Checking DB...</span>
+                <button class="btn" type="button" onclick="resetSession()">Reset</button>
+                <a class="btn" href="/cameras">Cameras</a>
+            </div>
         </header>
 
-        <div class="grid">
-            <!-- Upload Section -->
+        <!-- Step 1: Upload Image -->
+        <section class="card">
+            <div class="upload-zone" id="uploadZone">
+                <strong>Upload image to start recognition</strong>
+                <span>Click or drop 1+ target photo(s) (JPG / PNG)</span>
+                <input type="file" id="fileInput" accept="image/*" multiple class="hidden">
+            </div>
+            <input type="file" id="addPhotoInput" accept="image/*" multiple class="hidden">
+            <div id="uploadError" class="error-text hidden"></div>
+        </section>
+
+        <!-- Active Live Camera Feed (shown cleanly during scanning or when toggled) -->
+        <section class="card hidden" id="liveSection">
+            <div class="card-header">
+                <span class="card-title" id="liveTitle">Live Recognition Feed</span>
+                <button class="btn" type="button" id="toggleFeedBtn" onclick="toggleLiveFeed()">Hide Feed</button>
+            </div>
+            <div class="live-feed-box" id="liveFeedBox">
+                <img id="videoFeed" src="" alt="Live recognition feed">
+            </div>
+        </section>
+
+        <!-- Step 2: Uploaded Image vs Extracted / Evidence Image -->
+        <section class="compare-grid">
             <div class="card">
-                <div class="card-title">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                        <polyline points="17 8 12 3 7 8" />
-                        <line x1="12" y1="3" x2="12" y2="15" />
-                    </svg>
-                    Upload Image
-                </div>
-                <div class="upload-area" id="uploadArea">
-                    <strong>Drop 1 or more target photos or click to upload</strong>
-                    <p>Add front, side, or different lighting photos for crowd accuracy</p>
-                    <input type="file" id="file-input" accept="image/*" multiple>
-                </div>
-                <input type="file" id="add-ref-input" accept="image/*" multiple style="display:none;">
-                <div class="uploaded-info" id="uploadedInfo" style="flex-direction: column; align-items: stretch;">
-                    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
-                        <span id="refSummary">0 target photos</span>
-                        <button type="button" class="btn btn-secondary" style="padding:5px 10px; font-size:0.78rem;" onclick="document.getElementById('add-ref-input').click()">+ Add Angle / Lighting Photo</button>
+                <div class="card-header">
+                    <span class="card-title">Uploaded Image</span>
+                    <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                        <button class="btn hidden" id="addAngleBtn" type="button" onclick="document.getElementById('addPhotoInput').click()">+ Add Angle</button>
+                        <a class="btn hidden" id="uploadedOpen" href="#" target="_blank">Open</a>
                     </div>
-                    <div id="refThumbs" style="display:flex; gap:8px; flex-wrap:wrap;"></div>
                 </div>
-                <div style="margin-top: 14px; display:flex; flex-direction:column; gap:8px; font-size:0.85rem; color:#ccc;">
-                    <label style="display:flex; justify-content:space-between; align-items:center; gap:10px;">
-                        <span>Match Mode</span>
-                        <select id="matchMode" onchange="updateSettings()" style="padding:6px 10px; border-radius:8px; border:1px solid rgba(255,255,255,0.2); background:#1a1a2e; color:#fff;">
-                            <option value="strict">Strict (0.45) - Fewer false matches</option>
-                            <option value="balanced" selected>Balanced (0.38) - Recommended</option>
-                            <option value="high_recall">High Recall (0.33) - Hard angles / blur</option>
-                        </select>
-                    </label>
-                    <label style="display:flex; align-items:center; gap:8px; cursor:pointer;">
-                        <input type="checkbox" id="deepScanToggle" checked onchange="updateSettings()">
-                        <span>Crowd Deep Scan (backlit, distant, tilted faces)</span>
-                    </label>
+                <div class="image-stage" id="uploadedStage">No image uploaded yet</div>
+                <div class="thumb-strip hidden" id="refThumbStrip"></div>
+                <div class="meta-row">
+                    <span id="uploadedMeta">Upload a photo above to begin</span>
                 </div>
             </div>
 
-            <!-- IP Camera Section -->
             <div class="card">
-                <div class="card-title" style="color: #ffd93d;">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <circle cx="12" cy="12" r="10" />
-                        <line x1="2" y1="12" x2="22" y2="12" />
-                        <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10" />
-                    </svg>
-                    IP Camera
+                <div class="card-header">
+                    <span class="card-title">Evidence / Extracted Image</span>
+                    <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                        <a class="btn hidden" id="evidenceOpen" href="#" target="_blank">Open</a>
+                        <a class="btn btn-primary hidden" id="evidenceDownload" href="#" download>Download</a>
+                    </div>
                 </div>
-                <div class="ip-section">
-                    <input type="text" id="ipInput" placeholder="rtsp://192.168.1.100:554/stream">
-                    <button class="btn btn-primary" onclick="setIpCamera()">Connect</button>
-                </div>
-                <div class="ip-status" id="ipStatus">Enter IP camera URL (RTSP or HTTP)</div>
-            </div>
-
-            <!-- Camera Section -->
-            <div class="card full-width">
-                <div class="card-title">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <rect x="2" y="3" width="20" height="14" rx="2" />
-                        <line x1="8" y1="21" x2="16" y2="21" />
-                        <line x1="12" y1="17" x2="12" y2="21" />
-                    </svg>
-                    Camera Feed
-                </div>
-                <div class="video-container">
-                    <img src="/video_feed" id="videoFeed" alt="Camera">
-                </div>
-                <div class="controls">
-                    <button class="btn btn-secondary" onclick="resetSystem()">Reset</button>
-                    <span class="camera-type" id="cameraType">No camera active</span>
+                <div class="image-stage" id="evidenceStage">Waiting for match evidence...</div>
+                <div class="meta-row">
+                    <span id="evidenceMeta">One clear HD evidence image is saved automatically on match</span>
                 </div>
             </div>
+        </section>
 
-            <!-- Output Status Section -->
-            <div class="card full-width output-section">
-                <div class="card-title" style="justify-content: center;">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
-                        <polyline points="22 4 12 14.01 9 11.01" />
-                    </svg>
-                    Output Status
-                </div>
-                <div class="status-box" id="statusBox">
-                    <div class="status-icon" id="statusIcon">⏳</div>
-                    <div class="status-text waiting" id="statusText">Waiting</div>
-                    <div class="status-detail" id="statusDetail">Upload an image to start detection</div>
-                </div>
+        <!-- Step 3: Supabase Recognition Records -->
+        <section class="card">
+            <div class="card-header">
+                <span class="card-title" id="recordsTitle">Saved Records</span>
+                <button class="btn" type="button" onclick="loadRecords()">Refresh</button>
             </div>
-
-            <!-- Evidence Section -->
-            <div class="card full-width">
-                <div class="card-title" style="color: #00ff88;">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
-                        <circle cx="12" cy="13" r="4" />
-                    </svg>
-                    Collected Evidence
-                </div>
-                <div id="latestEvidence" class="evidence-empty">
-                    No evidence captured in this session yet. One clear evidence image (with face close-up) is saved automatically when a face matches.
-                </div>
-                <div class="evidence-history-header">
-                    <span>Saved Evidence History (<code>detected_images/</code>)</span>
-                    <button class="btn btn-secondary" style="padding: 6px 12px; font-size: 0.8rem;" onclick="loadEvidenceHistory()">Refresh</button>
-                </div>
-                <div id="evidenceGrid" class="evidence-grid"></div>
+            <div class="notice hidden" id="dbNotice"></div>
+            <div class="records-list" id="recordsList">
+                <div class="empty-text">Loading records...</div>
             </div>
-
-            <!-- Multi-Camera Section -->
-            <div class="card full-width">
-                <div class="card-title" style="color: #ff6b6b;">
-                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <rect x="2" y="3" width="20" height="14" rx="2" />
-                        <path d="M8 21h8" />
-                        <path d="M12 17v4" />
-                        <circle cx="12" cy="10" r="2" />
-                    </svg>
-                    Multi-Camera Server
-                </div>
-                <p style="color: #888; font-size: 0.85rem; margin-bottom: 15px;">
-                    Connect multiple IP cameras from your camera server. Each camera will display in its own frame.
-                </p>
-                <div class="ip-section" style="margin-bottom: 10px;">
-                    <input type="text" id="multiCamName" placeholder="Camera Name (e.g., Entrance)"
-                        style="max-width: 200px;">
-                    <input type="text" id="multiCamUrl" placeholder="rtsp://192.168.1.x:554/stream">
-                    <button class="btn btn-primary" onclick="addCamera()">+ Add Camera</button>
-                </div>
-                <div id="multiCamStatus" style="font-size: 0.85rem; color: #888; margin-bottom: 15px;"></div>
-
-                <!-- Camera Grid -->
-                <div id="cameraGrid" class="camera-grid"></div>
-            </div>
-        </div>
+        </section>
     </div>
 
-    <style>
-        .camera-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-            gap: 15px;
-            margin-top: 15px;
-        }
-
-        .camera-item {
-            background: rgba(0, 0, 0, 0.3);
-            border-radius: 12px;
-            overflow: hidden;
-            border: 1px solid rgba(255, 255, 255, 0.1);
-        }
-
-        .camera-item img {
-            width: 100%;
-            display: block;
-        }
-
-        .camera-item-header {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            padding: 10px 15px;
-            background: rgba(0, 0, 0, 0.5);
-        }
-
-        .camera-item-name {
-            font-weight: 600;
-            font-size: 0.9rem;
-        }
-
-        .camera-item-remove {
-            background: rgba(255, 100, 100, 0.2);
-            border: none;
-            color: #ff6b6b;
-            padding: 5px 10px;
-            border-radius: 6px;
-            cursor: pointer;
-            font-size: 0.8rem;
-        }
-
-        .camera-item-remove:hover {
-            background: rgba(255, 100, 100, 0.4);
-        }
-
-        .no-cameras {
-            text-align: center;
-            padding: 30px;
-            color: #666;
-            font-size: 0.9rem;
-        }
-
-        .evidence-empty {
-            text-align: center;
-            padding: 20px;
-            color: #888;
-            font-size: 0.9rem;
-            border: 1px dashed rgba(255, 255, 255, 0.15);
-            border-radius: 12px;
-        }
-
-        .evidence-latest {
-            display: grid;
-            grid-template-columns: minmax(220px, 340px) 1fr;
-            gap: 16px;
-            align-items: center;
-            padding: 14px;
-            border-radius: 12px;
-            background: rgba(0, 255, 136, 0.08);
-            border: 1px solid rgba(0, 255, 136, 0.4);
-        }
-
-        @media (max-width: 700px) {
-            .evidence-latest {
-                grid-template-columns: 1fr;
-            }
-        }
-
-        .evidence-latest img {
-            width: 100%;
-            border-radius: 8px;
-            display: block;
-        }
-
-        .evidence-meta {
-            display: flex;
-            flex-direction: column;
-            gap: 8px;
-            font-size: 0.9rem;
-        }
-
-        .evidence-meta strong {
-            color: #00ff88;
-            font-size: 1rem;
-        }
-
-        .evidence-actions {
-            margin-top: 6px;
-            display: flex;
-            gap: 10px;
-            flex-wrap: wrap;
-        }
-
-        .evidence-history-header {
-            margin-top: 18px;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            color: #bbb;
-            font-size: 0.85rem;
-        }
-
-        .evidence-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
-            gap: 12px;
-            margin-top: 12px;
-        }
-
-        .evidence-item {
-            background: rgba(0, 0, 0, 0.3);
-            border: 1px solid rgba(255, 255, 255, 0.1);
-            border-radius: 10px;
-            overflow: hidden;
-            font-size: 0.78rem;
-        }
-
-        .evidence-item img {
-            width: 100%;
-            height: 115px;
-            object-fit: cover;
-            display: block;
-        }
-
-        .evidence-item-footer {
-            padding: 8px 10px;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            gap: 6px;
-            color: #bbb;
-        }
-
-        .evidence-item-footer a {
-            color: #00d4ff;
-            text-decoration: none;
-            font-weight: 600;
-        }
-    </style>
-
     <script>
-        const uploadArea = document.getElementById('uploadArea');
-        const fileInput = document.getElementById('file-input');
-        const addRefInput = document.getElementById('add-ref-input');
-        const uploadedInfo = document.getElementById('uploadedInfo');
-        const refSummary = document.getElementById('refSummary');
-        const refThumbs = document.getElementById('refThumbs');
-        const matchMode = document.getElementById('matchMode');
-        const deepScanToggle = document.getElementById('deepScanToggle');
-        const statusBox = document.getElementById('statusBox');
-        const statusIcon = document.getElementById('statusIcon');
-        const statusText = document.getElementById('statusText');
-        const statusDetail = document.getElementById('statusDetail');
-        const cameraType = document.getElementById('cameraType');
-        const ipStatus = document.getElementById('ipStatus');
-        const latestEvidence = document.getElementById('latestEvidence');
-        const evidenceGrid = document.getElementById('evidenceGrid');
-        let lastDisplayedEvidence = null;
+        const uploadZone = document.getElementById('uploadZone');
+        const fileInput = document.getElementById('fileInput');
+        const addPhotoInput = document.getElementById('addPhotoInput');
+        const uploadError = document.getElementById('uploadError');
+        const statusPill = document.getElementById('statusPill');
+        const dbPill = document.getElementById('dbPill');
+        const liveSection = document.getElementById('liveSection');
+        const liveFeedBox = document.getElementById('liveFeedBox');
+        const liveTitle = document.getElementById('liveTitle');
+        const toggleFeedBtn = document.getElementById('toggleFeedBtn');
+        const videoFeed = document.getElementById('videoFeed');
 
-        // Upload handling
-        uploadArea.addEventListener('click', () => fileInput.click());
+        const uploadedStage = document.getElementById('uploadedStage');
+        const uploadedMeta = document.getElementById('uploadedMeta');
+        const uploadedOpen = document.getElementById('uploadedOpen');
+        const addAngleBtn = document.getElementById('addAngleBtn');
+        const refThumbStrip = document.getElementById('refThumbStrip');
 
-        uploadArea.addEventListener('dragover', (e) => {
+        const evidenceStage = document.getElementById('evidenceStage');
+        const evidenceMeta = document.getElementById('evidenceMeta');
+        const evidenceOpen = document.getElementById('evidenceOpen');
+        const evidenceDownload = document.getElementById('evidenceDownload');
+
+        const recordsTitle = document.getElementById('recordsTitle');
+        const recordsList = document.getElementById('recordsList');
+        const dbNotice = document.getElementById('dbNotice');
+
+        let lastUploaded = null;
+        let lastRefCount = 0;
+        let lastEvidence = null;
+        let feedOpen = false;
+        let feedHiddenByUser = false;
+
+        uploadZone.addEventListener('click', () => fileInput.click());
+        uploadZone.addEventListener('dragover', (e) => {
             e.preventDefault();
-            uploadArea.style.borderColor = '#00ff88';
+            uploadZone.classList.add('dragover');
         });
-
-        uploadArea.addEventListener('dragleave', () => {
-            uploadArea.style.borderColor = 'rgba(0,212,255,0.4)';
-        });
-
-        uploadArea.addEventListener('drop', (e) => {
+        uploadZone.addEventListener('dragleave', () => uploadZone.classList.remove('dragover'));
+        uploadZone.addEventListener('drop', (e) => {
             e.preventDefault();
-            uploadArea.style.borderColor = 'rgba(0,212,255,0.4)';
-            if (e.dataTransfer.files.length) handleFiles(e.dataTransfer.files, '/upload');
+            uploadZone.classList.remove('dragover');
+            if (e.dataTransfer.files.length) uploadFiles(e.dataTransfer.files, '/upload');
         });
-
-        fileInput.addEventListener('change', (e) => {
-            if (e.target.files.length) handleFiles(e.target.files, '/upload');
+        fileInput.addEventListener('change', () => {
+            if (fileInput.files.length) uploadFiles(fileInput.files, '/upload');
             fileInput.value = '';
         });
-
-        addRefInput.addEventListener('change', (e) => {
-            if (e.target.files.length) handleFiles(e.target.files, '/add_reference');
-            addRefInput.value = '';
+        addPhotoInput.addEventListener('change', () => {
+            if (addPhotoInput.files.length) uploadFiles(addPhotoInput.files, '/add_reference');
+            addPhotoInput.value = '';
         });
 
-        function renderRefThumbs(images) {
-            refThumbs.replaceChildren();
-            if (!images || images.length === 0) {
-                uploadedInfo.classList.remove('active');
+        function showError(msg) {
+            if (!msg) {
+                uploadError.classList.add('hidden');
+                uploadError.textContent = '';
                 return;
             }
-            uploadedInfo.classList.add('active');
-            refSummary.textContent = images.length + (images.length === 1 ? ' target photo registered' : ' target photos registered');
-            images.forEach(name => {
-                const img = document.createElement('img');
-                img.src = '/uploads/' + encodeURIComponent(name);
-                img.alt = name;
-                img.style.height = '48px';
-                img.style.width = '48px';
-                img.style.objectFit = 'cover';
-                img.style.borderRadius = '6px';
-                refThumbs.appendChild(img);
-            });
+            uploadError.textContent = msg;
+            uploadError.classList.remove('hidden');
         }
 
-        function handleFiles(fileList, endpoint) {
+        function setStageImage(stageEl, url, altText, emptyText) {
+            stageEl.replaceChildren();
+            if (!url) {
+                stageEl.textContent = emptyText;
+                return;
+            }
+            const img = document.createElement('img');
+            img.src = url;
+            img.alt = altText;
+            stageEl.appendChild(img);
+        }
+
+        function renderUploaded(filename, refImages) {
+            if (!filename) {
+                setStageImage(uploadedStage, null, '', 'No image uploaded yet');
+                uploadedMeta.textContent = 'Upload a photo above to begin';
+                uploadedOpen.classList.add('hidden');
+                addAngleBtn.classList.add('hidden');
+                refThumbStrip.classList.add('hidden');
+                refThumbStrip.replaceChildren();
+                return;
+            }
+            const url = '/uploads/' + encodeURIComponent(filename);
+            setStageImage(uploadedStage, url, filename, 'No image uploaded yet');
+            uploadedMeta.textContent = refImages.length > 1
+                ? filename + ' (+' + (refImages.length - 1) + ' more angle photo(s))'
+                : filename;
+            uploadedOpen.href = url;
+            uploadedOpen.classList.remove('hidden');
+            addAngleBtn.classList.remove('hidden');
+
+            refThumbStrip.replaceChildren();
+            if (refImages.length > 1) {
+                refImages.forEach(name => {
+                    const tUrl = '/uploads/' + encodeURIComponent(name);
+                    const img = document.createElement('img');
+                    img.src = tUrl;
+                    img.alt = name;
+                    img.title = name;
+                    img.onclick = () => {
+                        setStageImage(uploadedStage, tUrl, name, '');
+                        uploadedOpen.href = tUrl;
+                        uploadedMeta.textContent = name;
+                    };
+                    refThumbStrip.appendChild(img);
+                });
+                refThumbStrip.classList.remove('hidden');
+            } else {
+                refThumbStrip.classList.add('hidden');
+            }
+        }
+
+        function renderEvidence(data) {
+            if (!data.evidence_image) {
+                setStageImage(evidenceStage, null, '', data.active ? 'Scanning camera for matching face...' : 'Waiting for match evidence...');
+                evidenceMeta.textContent = 'One clear HD evidence image is saved automatically on match';
+                evidenceOpen.classList.add('hidden');
+                evidenceDownload.classList.add('hidden');
+                return;
+            }
+            const url = '/detected_images/' + encodeURIComponent(data.evidence_image);
+            setStageImage(evidenceStage, url, data.evidence_image, '');
+            const scoreStr = typeof data.evidence_score === 'number' ? data.evidence_score.toFixed(3) : '-';
+            evidenceMeta.textContent = (data.evidence_camera || 'Camera') + ' · ' +
+                (data.evidence_date || '') + ' ' + (data.evidence_time || '') +
+                ' · Score: ' + scoreStr;
+            evidenceOpen.href = url;
+            evidenceDownload.href = url;
+            evidenceDownload.download = data.evidence_image;
+            evidenceOpen.classList.remove('hidden');
+            evidenceDownload.classList.remove('hidden');
+        }
+
+        function startFeed() {
+            if (!feedOpen) {
+                videoFeed.src = '/video_feed?' + Date.now();
+                feedOpen = true;
+            }
+        }
+
+        function stopFeed() {
+            if (feedOpen) {
+                videoFeed.src = '';
+                feedOpen = false;
+            }
+        }
+
+        function toggleLiveFeed() {
+            feedHiddenByUser = !feedHiddenByUser;
+            if (feedHiddenByUser) {
+                liveFeedBox.classList.add('hidden');
+                toggleFeedBtn.textContent = 'Show Feed';
+                stopFeed();
+            } else {
+                liveFeedBox.classList.remove('hidden');
+                toggleFeedBtn.textContent = 'Hide Feed';
+                startFeed();
+            }
+        }
+
+        async function uploadFiles(fileList, endpoint) {
+            showError('');
             const images = Array.from(fileList).filter(f => f.type.startsWith('image/'));
-            if (images.length === 0) return alert('Please upload image file(s)');
+            if (!images.length) {
+                showError('Please select a valid image file.');
+                return;
+            }
 
             const formData = new FormData();
             images.forEach(f => formData.append('photo', f));
 
-            fetch(endpoint, {
-                method: 'POST',
-                body: formData
-            })
-                .then(res => res.json())
-                .then(data => {
-                    if (data.error) {
-                        alert(data.error);
-                        return;
-                    }
-                    renderRefThumbs(data.reference_images || []);
-                    if (data.skipped && data.skipped.length > 0) {
-                        alert('Some photos were skipped:\n' + data.skipped.join('\n'));
-                    }
-                    if (endpoint === '/upload') {
-                        document.getElementById('videoFeed').src = '/video_feed?' + Date.now();
-                        refreshMultiCameras();
-                    }
-                })
-                .catch(() => alert('Upload failed. Please try again.'));
-        }
-
-        function updateSettings() {
-            fetch('/set_settings', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    mode: matchMode.value,
-                    crowd_deep_scan: deepScanToggle.checked
-                })
-            }).catch(() => {});
-        }
-
-        // Set IP Camera
-        async function setIpCamera() {
-            const url = document.getElementById('ipInput').value.trim();
-
+            uploadZone.querySelector('strong').textContent = 'Processing image & starting recognition...';
             try {
-                const res = await fetch('/set_ip_camera', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ url })
-                });
+                const res = await fetch(endpoint, { method: 'POST', body: formData });
                 const data = await res.json();
-
-                if (data.error) {
-                    ipStatus.textContent = data.error;
-                    ipStatus.className = 'ip-status';
-                    ipStatus.style.color = '#ff6b6b';
-                } else {
-                    ipStatus.textContent = data.message;
-                    ipStatus.className = 'ip-status connected';
-                    ipStatus.style.color = '#00ff88';
-                    // Refresh video
-                    document.getElementById('videoFeed').src = '/video_feed?' + Date.now();
+                if (!res.ok || data.error) {
+                    showError(data.error || 'Upload failed.');
+                    return;
                 }
+                if (endpoint === '/upload') {
+                    feedHiddenByUser = false;
+                    liveFeedBox.classList.remove('hidden');
+                    toggleFeedBtn.textContent = 'Hide Feed';
+                    videoFeed.src = '/video_feed?' + Date.now();
+                    feedOpen = true;
+                    lastEvidence = null;
+                }
+                const refs = data.reference_images || [];
+                lastUploaded = refs[0] || data.filename || lastUploaded;
+                lastRefCount = refs.length;
+                renderUploaded(lastUploaded, refs);
+                if (data.skipped && data.skipped.length) {
+                    showError('Skipped: ' + data.skipped.join('; '));
+                }
+                loadRecords();
             } catch (e) {
-                ipStatus.textContent = 'Error connecting to camera';
-                ipStatus.className = 'ip-status';
+                showError('Network error while uploading image.');
+            } finally {
+                uploadZone.querySelector('strong').textContent = 'Upload image to start recognition';
             }
         }
 
-        // ============= Multi-Camera Functions =============
+        async function resetSession() {
+            showError('');
+            await fetch('/reset', { method: 'POST' });
+            stopFeed();
+            liveSection.classList.add('hidden');
+            lastUploaded = null;
+            lastRefCount = 0;
+            lastEvidence = null;
+            feedHiddenByUser = false;
+            renderUploaded(null, []);
+            renderEvidence({ active: false, evidence_image: null });
+            loadRecords();
+        }
 
-        async function addCamera() {
-            const name = document.getElementById('multiCamName').value.trim() || undefined;
-            const url = document.getElementById('multiCamUrl').value.trim();
-            const statusEl = document.getElementById('multiCamStatus');
+        function updateDbBadge(sb) {
+            if (!sb) return;
+            if (sb.table_ready) {
+                dbPill.textContent = 'Supabase Connected';
+                dbPill.className = 'pill matched';
+                dbNotice.classList.add('hidden');
+            } else if (sb.connected) {
+                dbPill.textContent = 'Supabase: Run SQL';
+                dbPill.className = 'pill warn';
+                dbNotice.textContent = 'Supabase Storage is connected. Run supabase_schema.sql once in your Supabase SQL Editor to enable cloud database records (showing local archive for now).';
+                dbNotice.classList.remove('hidden');
+            } else if (sb.configured) {
+                dbPill.textContent = 'Supabase Offline';
+                dbPill.className = 'pill warn';
+                dbNotice.textContent = 'Could not reach Supabase (' + (sb.error || 'connection error') + '). Showing local records.';
+                dbNotice.classList.remove('hidden');
+            } else {
+                dbPill.textContent = 'Local Mode';
+                dbPill.className = 'pill';
+                dbNotice.classList.add('hidden');
+            }
+        }
 
+        function makeThumb(url, label) {
+            const box = document.createElement('div');
+            box.className = 'record-thumb';
             if (!url) {
-                statusEl.textContent = 'Please enter a camera URL';
-                statusEl.style.color = '#ff6b6b';
-                return;
+                box.textContent = label;
+                return box;
             }
-
-            statusEl.textContent = 'Connecting...';
-            statusEl.style.color = '#00d4ff';
-
-            try {
-                const res = await fetch('/add_camera', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ url, name })
-                });
-                const data = await res.json();
-
-                if (data.error) {
-                    statusEl.textContent = data.error;
-                    statusEl.style.color = '#ff6b6b';
-                } else {
-                    statusEl.textContent = data.message;
-                    statusEl.style.color = '#00ff88';
-                    document.getElementById('multiCamName').value = '';
-                    document.getElementById('multiCamUrl').value = '';
-                    refreshMultiCameras();
-                }
-            } catch (e) {
-                statusEl.textContent = 'Error adding camera';
-                statusEl.style.color = '#ff6b6b';
-            }
-        }
-
-        async function removeCamera(camId) {
-            if (!confirm('Remove this camera?')) return;
-
-            try {
-                await fetch(`/remove_camera/${camId}`, { method: 'POST' });
-                refreshMultiCameras();
-            } catch (e) {
-                console.error('Error removing camera:', e);
-            }
-        }
-
-        async function refreshMultiCameras() {
-            try {
-                const res = await fetch('/list_cameras');
-                const data = await res.json();
-                const grid = document.getElementById('cameraGrid');
-
-                if (data.cameras.length === 0) {
-                    grid.innerHTML = '<div class="no-cameras">No cameras connected. Add a camera above.</div>';
-                    return;
-                }
-
-                grid.innerHTML = data.cameras.map(cam => `
-                    <div class="camera-item">
-                        <div class="camera-item-header">
-                            <span class="camera-item-name">${cam.name}</span>
-                            <button class="camera-item-remove" onclick="removeCamera('${cam.id}')">✕ Remove</button>
-                        </div>
-                        <img src="/video_feed/${cam.id}?t=${Date.now()}" alt="${cam.name}">
-                    </div>
-                `).join('');
-            } catch (e) {
-                console.error('Error refreshing cameras:', e);
-            }
-        }
-
-        // Initial load of cameras and evidence history
-        refreshMultiCameras();
-        loadEvidenceHistory();
-
-        function renderLatestEvidence(data) {
-            if (!data.evidence_image) {
-                latestEvidence.className = 'evidence-empty';
-                latestEvidence.textContent = 'No evidence captured in this session yet. One evidence image is saved automatically when a face matches.';
-                return;
-            }
-
-            const imgUrl = '/detected_images/' + encodeURIComponent(data.evidence_image);
-            latestEvidence.className = 'evidence-latest';
-            latestEvidence.replaceChildren();
-
             const img = document.createElement('img');
-            img.src = imgUrl;
-            img.alt = 'Captured evidence';
-
-            const meta = document.createElement('div');
-            meta.className = 'evidence-meta';
-
-            const heading = document.createElement('strong');
-            heading.textContent = 'Evidence Captured';
-
-            const camLine = document.createElement('div');
-            camLine.textContent = 'Camera: ' + (data.evidence_camera || 'Unknown');
-
-            const timeLine = document.createElement('div');
-            timeLine.textContent = 'Captured: ' + (data.evidence_date || '') + ' ' + (data.evidence_time || '');
-
-            const scoreLine = document.createElement('div');
-            const scoreVal = (typeof data.evidence_score === 'number') ? data.evidence_score.toFixed(3) : '-';
-            scoreLine.textContent = 'Match score: ' + scoreVal;
-
-            const fileLine = document.createElement('div');
-            fileLine.style.color = '#888';
-            fileLine.textContent = data.evidence_image;
-
-            const actions = document.createElement('div');
-            actions.className = 'evidence-actions';
-
-            const viewLink = document.createElement('a');
-            viewLink.href = imgUrl;
-            viewLink.target = '_blank';
-            viewLink.className = 'btn btn-secondary';
-            viewLink.style.textDecoration = 'none';
-            viewLink.textContent = 'Open Full Image';
-
-            const dlLink = document.createElement('a');
-            dlLink.href = imgUrl;
-            dlLink.download = data.evidence_image;
-            dlLink.className = 'btn btn-primary';
-            dlLink.style.textDecoration = 'none';
-            dlLink.textContent = 'Download';
-
-            actions.append(viewLink, dlLink);
-            meta.append(heading, camLine, timeLine, scoreLine, fileLine, actions);
-            latestEvidence.append(img, meta);
+            img.src = url;
+            img.alt = label;
+            img.loading = 'lazy';
+            box.appendChild(img);
+            return box;
         }
 
-        async function loadEvidenceHistory() {
+        async function loadRecords() {
             try {
-                const res = await fetch('/evidence');
+                const res = await fetch('/records');
                 const data = await res.json();
-                evidenceGrid.replaceChildren();
+                updateDbBadge(data.supabase);
+                recordsTitle.textContent = data.source === 'supabase'
+                    ? 'Saved Records (Supabase)'
+                    : 'Saved Records (Local Archive)';
+                recordsList.replaceChildren();
 
-                if (!data.evidence || data.evidence.length === 0) {
+                const rows = data.records || [];
+                if (!rows.length) {
                     const empty = document.createElement('div');
-                    empty.className = 'no-cameras';
-                    empty.style.gridColumn = '1 / -1';
-                    empty.textContent = 'No saved evidence images found.';
-                    evidenceGrid.appendChild(empty);
+                    empty.className = 'empty-text';
+                    empty.textContent = 'No recognition records yet.';
+                    recordsList.appendChild(empty);
                     return;
                 }
 
-                data.evidence.forEach(item => {
-                    const card = document.createElement('div');
-                    card.className = 'evidence-item';
+                rows.forEach(row => {
+                    const item = document.createElement('div');
+                    item.className = 'record-row';
 
-                    const link = document.createElement('a');
-                    link.href = item.url;
-                    link.target = '_blank';
+                    item.appendChild(makeThumb(row.uploaded_image_url, 'No upload'));
+                    item.appendChild(makeThumb(row.evidence_image_url, 'No match'));
 
-                    const img = document.createElement('img');
-                    img.src = item.url;
-                    img.alt = item.filename;
-                    img.loading = 'lazy';
-                    link.appendChild(img);
+                    const info = document.createElement('div');
+                    info.className = 'record-info';
+                    const title = document.createElement('strong');
+                    const statusLabel = (row.status || 'unknown').toUpperCase();
+                    const scorePart = typeof row.match_score === 'number' ? ' · Score ' + row.match_score.toFixed(3) : '';
+                    title.textContent = statusLabel + scorePart;
 
-                    const footer = document.createElement('div');
-                    footer.className = 'evidence-item-footer';
+                    const details = document.createElement('span');
+                    const ts = (row.matched_at || row.created_at || '').replace('T', ' ').slice(0, 19);
+                    details.textContent = (row.evidence_camera || 'Camera') + (ts ? ' · ' + ts : '');
 
-                    const ts = document.createElement('span');
-                    ts.textContent = item.captured_at;
+                    info.append(title, details);
+                    item.appendChild(info);
 
-                    const dl = document.createElement('a');
-                    dl.href = item.url;
-                    dl.download = item.filename;
-                    dl.textContent = 'Save';
+                    const actions = document.createElement('div');
+                    actions.className = 'record-actions';
+                    if (row.uploaded_image_url) {
+                        const upLink = document.createElement('a');
+                        upLink.className = 'btn';
+                        upLink.href = row.uploaded_image_url;
+                        upLink.target = '_blank';
+                        upLink.textContent = 'Uploaded';
+                        actions.appendChild(upLink);
+                    }
+                    if (row.evidence_image_url) {
+                        const evLink = document.createElement('a');
+                        evLink.className = 'btn btn-primary';
+                        evLink.href = row.evidence_image_url;
+                        evLink.target = '_blank';
+                        evLink.textContent = 'Evidence';
+                        actions.appendChild(evLink);
+                    }
+                    item.appendChild(actions);
 
-                    footer.append(ts, dl);
-                    card.append(link, footer);
-                    evidenceGrid.appendChild(card);
+                    recordsList.appendChild(item);
                 });
             } catch (e) {
-                console.error('Error loading evidence history:', e);
+                recordsList.replaceChildren();
+                const err = document.createElement('div');
+                err.className = 'empty-text';
+                err.textContent = 'Could not load records.';
+                recordsList.appendChild(err);
             }
         }
 
-        // Poll status
-        setInterval(async () => {
+        async function pollStatus() {
             try {
                 const res = await fetch('/status');
                 const data = await res.json();
+                updateDbBadge(data.supabase);
 
-                // Update camera type indicator
-                if (data.active) {
-                    const facesLabel = ' · Faces in view: ' + (data.detected_faces || 0);
-                    if (data.using_ip_camera) {
-                        cameraType.textContent = 'IP Camera' + facesLabel;
-                        cameraType.className = 'camera-type ip';
-                    } else {
-                        cameraType.textContent = 'Device Camera' + facesLabel;
-                        cameraType.className = 'camera-type device';
-                    }
-                } else {
-                    cameraType.textContent = 'No camera active';
-                    cameraType.className = 'camera-type';
-                }
-
-                // Keep reference thumbnails & settings synced on page reload
-                if (data.reference_images && data.reference_images.length !== refThumbs.children.length) {
-                    renderRefThumbs(data.reference_images);
-                }
-                if (data.mode && matchMode.value !== data.mode) {
-                    matchMode.value = data.mode;
-                }
-                if (typeof data.crowd_deep_scan === 'boolean' && deepScanToggle.checked !== data.crowd_deep_scan) {
-                    deepScanToggle.checked = data.crowd_deep_scan;
-                }
-
-                // Update output status
                 if (!data.active) {
-                    statusBox.className = 'status-box';
-                    statusIcon.textContent = '⏳';
-                    statusText.textContent = 'Waiting';
-                    statusText.className = 'status-text waiting';
-                    statusDetail.textContent = 'Upload an image to start detection';
-                } else if (data.image_found) {
-                    statusBox.className = 'status-box found';
-                    statusIcon.textContent = '✅';
-                    statusText.textContent = 'IMAGE FOUND';
-                    statusText.className = 'status-text found';
-                    statusDetail.textContent = 'Face match detected in camera feed';
+                    statusPill.textContent = 'Waiting';
+                    statusPill.className = 'pill';
+                    liveSection.classList.add('hidden');
+                    stopFeed();
+                } else if (data.evidence_image || data.image_found) {
+                    statusPill.textContent = 'Match Found';
+                    statusPill.className = 'pill matched';
+                    liveSection.classList.remove('hidden');
+                    const perf = data.latency_ms ? ' · ' + data.fps.toFixed(1) + ' FPS (' + Math.round(data.latency_ms) + ' ms)' : '';
+                    liveTitle.textContent = 'Live Recognition Feed' + perf + ' · Faces: ' + (data.detected_faces || 0);
                 } else {
-                    statusBox.className = 'status-box';
-                    statusIcon.textContent = '🔍';
-                    statusText.textContent = 'Scanning...';
-                    statusText.className = 'status-text scanning';
-                    statusDetail.textContent = 'Looking for matching face in camera feed';
+                    statusPill.textContent = 'Scanning · ' + (data.detected_faces || 0) + ' face(s)';
+                    statusPill.className = 'pill scanning';
+                    liveSection.classList.remove('hidden');
+                    const perf = data.latency_ms ? ' · ' + data.fps.toFixed(1) + ' FPS (' + Math.round(data.latency_ms) + ' ms)' : '';
+                    liveTitle.textContent = 'Live Recognition Feed' + perf + ' · Faces: ' + (data.detected_faces || 0);
+                    if (!feedHiddenByUser) startFeed();
                 }
 
-                // Update latest evidence preview whenever a new evidence image is captured or cleared
-                if (data.evidence_image !== lastDisplayedEvidence) {
-                    lastDisplayedEvidence = data.evidence_image;
-                    renderLatestEvidence(data);
+                const refs = data.reference_images || [];
+                if (data.uploaded_image !== lastUploaded || refs.length !== lastRefCount) {
+                    lastUploaded = data.uploaded_image;
+                    lastRefCount = refs.length;
+                    renderUploaded(lastUploaded, refs);
+                }
+
+                if (data.evidence_image !== lastEvidence) {
+                    lastEvidence = data.evidence_image;
+                    renderEvidence(data);
                     if (data.evidence_image) {
-                        loadEvidenceHistory();
+                        setTimeout(loadRecords, 800);
                     }
+                } else if (!data.evidence_image) {
+                    setStageImage(evidenceStage, null, '', data.active ? 'Scanning camera for matching face...' : 'Waiting for match evidence...');
                 }
             } catch (e) { }
-        }, 300);
-
-        function resetSystem() {
-            fetch('/reset', { method: 'POST' })
-                .then(() => {
-                    renderRefThumbs([]);
-                    lastDisplayedEvidence = null;
-                    renderLatestEvidence({ evidence_image: null });
-                    document.getElementById('videoFeed').src = '/video_feed?' + Date.now();
-                });
         }
+
+        loadRecords();
+        pollStatus();
+        setInterval(pollStatus, 500);
     </script>
 </body>
 

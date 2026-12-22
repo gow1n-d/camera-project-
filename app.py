@@ -5,7 +5,10 @@ import cv2
 import time
 import uuid
 import threading
+import datetime
 import numpy as np
+
+from supabase_db import SupabaseStore
 
 # Try to import our new module
 try:
@@ -26,6 +29,21 @@ os.makedirs(app.config['DETECTED_FOLDER'], exist_ok=True)
 
 evidence_lock = threading.Lock()
 camera_lock = threading.Lock()
+supabase_store = SupabaseStore()
+_sb_status_cache = {'ts': 0.0, 'data': None}
+_sb_status_lock = threading.Lock()
+
+def get_cached_supabase_status(force=False):
+    """Return Supabase status cached for 30s so 300ms /status polls never spam Supabase."""
+    now = time.time()
+    with _sb_status_lock:
+        if not force and _sb_status_cache['data'] is not None and (now - _sb_status_cache['ts']) < 30:
+            return _sb_status_cache['data']
+    data = supabase_store.status()
+    with _sb_status_lock:
+        _sb_status_cache['ts'] = now
+        _sb_status_cache['data'] = data
+    return data
 
 # Initialize Face Recognition
 face_rec = None
@@ -63,8 +81,72 @@ camera_state = {
     'evidence_time': None,
     'evidence_date': None,
     'evidence_camera': None,
-    'evidence_score': None
+    'evidence_score': None,
+    'session_id': None,
+    'record_id': None,
+    'uploaded_storage_paths': {},
+    'evidence_storage_path': None,
+    'fps': 0.0,
+    'latency_ms': 0.0,
 }
+
+STREAM_MAX_WIDTH = 960
+STREAM_JPEG_QUALITY = 75
+
+class CameraGrabber:
+    """Continuously reads the latest camera frame on a daemon thread to avoid stale buffers."""
+    def __init__(self, cap):
+        self.cap = cap
+        self._lock = threading.Lock()
+        self._frame = None
+        self._seq = 0
+        self._stopped = False
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def _run(self):
+        while not self._stopped:
+            if self.cap is None or not self.cap.isOpened():
+                time.sleep(0.05)
+                continue
+            ok, frame = self.cap.read()
+            if not ok or frame is None:
+                time.sleep(0.01)
+                continue
+            with self._lock:
+                self._frame = frame
+                self._seq += 1
+
+    def read_latest(self, last_seq=-1):
+        """Return (frame_copy_or_None, seq). Never blocks on camera I/O."""
+        with self._lock:
+            if self._frame is None or self._seq == last_seq:
+                return None, self._seq
+            return self._frame.copy(), self._seq
+
+    def is_opened(self):
+        return self.cap is not None and self.cap.isOpened()
+
+    def stop(self):
+        self._stopped = True
+        try:
+            self._thread.join(timeout=1.0)
+        except Exception:
+            pass
+        if self.cap and self.cap.isOpened():
+            self.cap.release()
+        self.cap = None
+
+camera_grabber = None
+
+def _encode_stream_frame(frame):
+    """Resize stream preview to <=960px wide at JPEG quality 75 for snappy MJPEG latency."""
+    h, w = frame.shape[:2]
+    out = frame
+    if w > STREAM_MAX_WIDTH:
+        scale = STREAM_MAX_WIDTH / float(w)
+        out = cv2.resize(frame, (STREAM_MAX_WIDTH, int(h * scale)), interpolation=cv2.INTER_AREA)
+    return cv2.imencode('.jpg', out, [int(cv2.IMWRITE_JPEG_QUALITY), STREAM_JPEG_QUALITY])
 
 def draw_face_inset(canvas, source_frame, face_box):
     """Overlay a zoomed square close-up of the matched face so small crowd faces stay clear."""
@@ -107,8 +189,50 @@ def draw_face_inset(canvas, source_frame, face_box):
     canvas[pos_y:pos_y + inset_size, pos_x:pos_x + inset_size] = inset
     cv2.rectangle(canvas, (pos_x - 2, pos_y - 2), (pos_x + inset_size + 2, pos_y + inset_size + 2), (0, 255, 0), 2)
 
+def _sync_evidence_to_supabase(snapshot):
+    """Upload captured evidence JPEG to Supabase Storage and update/insert the DB record."""
+    if not supabase_store.enabled:
+        return
+    try:
+        ev_remote = supabase_store.upload_image(
+            snapshot['filepath'],
+            f"evidence/{snapshot['filename']}",
+        )
+        matched_iso = datetime.datetime.now(datetime.timezone.utc).isoformat()
+        updates = {
+            'status': 'matched',
+            'evidence_filename': snapshot['filename'],
+            'evidence_storage_path': ev_remote,
+            'evidence_camera': snapshot['camera_name'],
+            'match_score': round(float(snapshot['score']), 3),
+            'detected_faces': int(snapshot['face_count']),
+            'matched_at': matched_iso,
+        }
+        updated = None
+        if snapshot['record_id']:
+            updated = supabase_store.update_record(snapshot['record_id'], updates)
+        if not updated:
+            payload = {
+                'session_id': snapshot['session_id'] or uuid.uuid4().hex,
+                'uploaded_filename': snapshot['uploaded_filename'] or 'unknown',
+                'uploaded_storage_path': snapshot['uploaded_storage_path'],
+                'reference_images': snapshot['reference_images'] or [],
+                'mode': snapshot['mode'],
+                **updates,
+            }
+            created = supabase_store.create_record(payload)
+            if created and created.get('id') and camera_state['session_id'] == snapshot['session_id']:
+                camera_state['record_id'] = created['id']
+        if ev_remote and camera_state['session_id'] == snapshot['session_id']:
+            camera_state['evidence_storage_path'] = ev_remote
+        get_cached_supabase_status(force=True)
+    except Exception as e:
+        print(f"[SUPABASE] Evidence sync error: {e}")
+
 def save_evidence_image(frame, camera_name, score, face_box=None, face_count=1):
     """Save a clean, high-quality matched frame (with zoomed face inset) once per session."""
+    sync_snapshot = None
+    filename = None
     with evidence_lock:
         if camera_state['evidence_image'] is not None:
             return None
@@ -148,8 +272,25 @@ def save_evidence_image(frame, camera_name, score, face_box=None, face_count=1):
         camera_state['evidence_date'] = date_str
         camera_state['evidence_camera'] = camera_name
         camera_state['evidence_score'] = round(float(score), 3)
+        primary_up = camera_state['uploaded_image']
+        sync_snapshot = {
+            'record_id': camera_state['record_id'],
+            'session_id': camera_state['session_id'],
+            'filepath': filepath,
+            'filename': filename,
+            'camera_name': camera_name,
+            'score': float(score),
+            'face_count': face_count,
+            'uploaded_filename': primary_up,
+            'uploaded_storage_path': camera_state['uploaded_storage_paths'].get(primary_up) if primary_up else None,
+            'reference_images': list(camera_state['reference_images']),
+            'mode': camera_state['mode'],
+        }
         print(f"[EVIDENCE] Saved {filepath} ({w}x{h}, {camera_name}, score={float(score):.3f}, faces={face_count})")
-        return filename
+
+    if sync_snapshot and supabase_store.enabled:
+        threading.Thread(target=_sync_evidence_to_supabase, args=(sync_snapshot,), daemon=True).start()
+    return filename
 
 def clear_evidence_state():
     """Clear current session's evidence metadata so the next match can be captured."""
@@ -159,6 +300,7 @@ def clear_evidence_state():
         camera_state['evidence_date'] = None
         camera_state['evidence_camera'] = None
         camera_state['evidence_score'] = None
+        camera_state['evidence_storage_path'] = None
 
 # Camera instance
 camera = None
@@ -199,49 +341,75 @@ def get_camera():
     
     return camera
 
+def get_camera_grabber():
+    """Get active low-latency CameraGrabber (IP camera if set, else local HD webcam)."""
+    global camera, camera_grabber
+    if camera_grabber is not None and camera_grabber.is_opened():
+        return camera_grabber
+    if camera_grabber is not None:
+        camera_grabber.stop()
+        camera_grabber = None
+    cap = get_camera()
+    if cap is not None and cap.isOpened():
+        camera_grabber = CameraGrabber(cap)
+    return camera_grabber
+
+def _release_camera_locked():
+    """Stop active CameraGrabber and release camera handle (caller holds camera_lock)."""
+    global camera, camera_grabber
+    if camera_grabber is not None:
+        camera_grabber.stop()
+        camera_grabber = None
+    elif camera and camera.isOpened():
+        camera.release()
+    camera = None
+
 def generate_frames():
-    """Generate video frames with multi-person crowd face recognition"""
+    """Generate low-latency video frames with multi-person crowd face recognition"""
     # Fallback cascade if models fail
     face_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + 'haarcascade_frontalface_default.xml')
     frame_index = 0
     consecutive_matches = 0
+    last_seq = -1
+    smooth_latency = 0.0
+    fps_window_start = time.perf_counter()
+    fps_counter = 0
     
     while True:
         # If camera not active, show waiting message
         if not camera_state['active']:
             frame = create_waiting_frame()
             consecutive_matches = 0
+            last_seq = -1
+            camera_state['fps'] = 0.0
+            camera_state['latency_ms'] = 0.0
             yield (b'--frame\r\n'
                    b'Content-Type: image/jpeg\r\n\r\n' + frame + b'\r\n')
             time.sleep(0.1)
             continue
         
-        # Get camera and read a frame safely
+        # Get latest non-stale frame from background grabber thread
         with camera_lock:
-            cap = get_camera()
-            if cap is None or not cap.isOpened():
-                success, frame = False, None
-                cap_open = False
-            else:
-                cap_open = True
-                success, frame = cap.read()
-
-        if not cap_open:
+            grabber = get_camera_grabber()
+        if grabber is None or not grabber.is_opened():
             frame = create_no_camera_frame()
             yield (b'--frame\r\n'
                    b'Content-Type: image/jpeg\r\n\r\n' + frame + b'\r\n')
             time.sleep(0.5)
             continue
 
-        if not success or frame is None:
-            time.sleep(0.05)
+        frame, seq = grabber.read_latest(last_seq)
+        if frame is None:
+            time.sleep(0.005)
             continue
+        last_seq = seq
+        t_start = time.perf_counter()
 
         frame_index += 1
-        # Keep an untouched copy for clean evidence capture before drawing stream overlays.
+        # Keep an untouched full-resolution 1280x720 copy for clean evidence capture.
         raw_frame = frame.copy()
         
-        # --- Crowd Face Detection & Recognition Logic ---
+        # --- Low-Latency Crowd Face Detection & Recognition Logic ---
         best_match_score = None
         best_match_box = None
         confirmed_match = False
@@ -249,14 +417,20 @@ def generate_frames():
         ref_bank = camera_state['reference_embeddings']
         threshold = camera_state['threshold']
         deep_scan = camera_state['crowd_deep_scan']
+        evidence_already_saved = camera_state['evidence_image'] is not None
 
         if face_rec:
             try:
-                include_tiles = deep_scan and (frame_index % 3 == 0)
-                include_rotation = deep_scan and (frame_index % 6 == 0)
+                # Stagger heavy passes so tiles and rotation NEVER stack on the same frame.
+                run_deep_extras = deep_scan and not evidence_already_saved
+                slot = frame_index % 18
+                include_rotation = run_deep_extras and (slot == 12)
+                include_tiles = run_deep_extras and (slot == 6)
+                include_full_res = run_deep_extras and (slot in (3, 9, 15))
                 detections = face_rec.detect_crowd_faces(
                     frame,
                     deep_scan=deep_scan,
+                    include_full_res=include_full_res,
                     include_tiles=include_tiles,
                     include_rotation=include_rotation,
                 )
@@ -311,18 +485,33 @@ def generate_frames():
             for (x, y, w, h) in faces:
                 cv2.rectangle(frame, (x, y), (x+w, y+h), (0, 255, 0), 2)
 
-        # Add global status text
-        timestamp = time.strftime("%H:%M:%S")
-        mode_tag = "DEEP" if deep_scan else "FAST"
-        cv2.putText(frame, f"{timestamp} | Faces: {face_count} | {mode_tag} ({threshold:.2f})",
-                    (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 255), 2)
-        
+        # Save evidence at full 1280x720 before downscaling preview for MJPEG stream.
         if confirmed_match and best_match_score is not None:
             cv2.putText(frame, 'IDENTITY VERIFIED', (10, 62), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 0), 2)
             cam_label = 'IP Camera' if camera_state['using_ip_camera'] else 'Device Camera'
             save_evidence_image(raw_frame, cam_label, best_match_score, best_match_box, face_count)
-        
-        ret, buffer = cv2.imencode('.jpg', frame)
+
+        # Track smooth latency & FPS metrics
+        frame_ms = (time.perf_counter() - t_start) * 1000.0
+        smooth_latency = frame_ms if smooth_latency == 0.0 else (0.75 * smooth_latency + 0.25 * frame_ms)
+        camera_state['latency_ms'] = round(smooth_latency, 1)
+        fps_counter += 1
+        elapsed_fps = time.perf_counter() - fps_window_start
+        if elapsed_fps >= 1.0:
+            camera_state['fps'] = round(fps_counter / elapsed_fps, 1)
+            fps_counter = 0
+            fps_window_start = time.perf_counter()
+
+        # Add global status text
+        timestamp = time.strftime("%H:%M:%S")
+        mode_tag = "DEEP" if deep_scan else "FAST"
+        cv2.putText(
+            frame,
+            f"{timestamp} | {camera_state['fps']:.1f} FPS ({smooth_latency:.0f}ms) | Faces: {face_count} | {mode_tag} ({threshold:.2f})",
+            (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2
+        )
+
+        ret, buffer = _encode_stream_frame(frame)
         if ret:
             yield (b'--frame\r\n'
                    b'Content-Type: image/jpeg\r\n\r\n' + buffer.tobytes() + b'\r\n')
@@ -346,6 +535,10 @@ def create_no_camera_frame():
 @app.route('/')
 def index():
     return render_template('index.html')
+
+@app.route('/cameras')
+def cameras_page():
+    return render_template('cameras.html')
 
 def _process_uploaded_photos(files):
     """Save uploaded photo(s) and build reference embeddings (orig, flip, CLAHE, CLAHE flip)."""
@@ -394,6 +587,31 @@ def upload():
         reason = '; '.join(skipped) if skipped else 'No valid image selected.'
         return jsonify({'error': f'No usable face found! ({reason})'}), 400
 
+    session_id = uuid.uuid4().hex
+    storage_paths = {}
+    record_id = None
+    if supabase_store.enabled:
+        for name in saved_names:
+            local_p = os.path.join(app.config['UPLOAD_FOLDER'], name)
+            remote_p = supabase_store.upload_image(local_p, f"uploads/{name}")
+            if remote_p:
+                storage_paths[name] = remote_p
+        sb_row = supabase_store.create_record({
+            'session_id': session_id,
+            'status': 'scanning',
+            'uploaded_filename': saved_names[0],
+            'uploaded_storage_path': storage_paths.get(saved_names[0]),
+            'reference_images': saved_names,
+            'detected_faces': 0,
+            'mode': camera_state['mode'],
+        })
+        if sb_row and sb_row.get('id'):
+            record_id = sb_row['id']
+        get_cached_supabase_status(force=True)
+
+    camera_state['session_id'] = session_id
+    camera_state['record_id'] = record_id
+    camera_state['uploaded_storage_paths'] = storage_paths
     camera_state['reference_embeddings'] = new_embeddings
     camera_state['reference_embedding'] = new_embeddings[0] if new_embeddings else None
     camera_state['reference_images'] = saved_names
@@ -410,6 +628,8 @@ def upload():
         'message': f'Registered {len(saved_names)} target photo(s) ({len(new_embeddings)} angle/lighting variants). Camera started.',
         'filename': saved_names[0],
         'reference_images': saved_names,
+        'session_id': session_id,
+        'record_id': record_id,
         'skipped': skipped
     })
 
@@ -431,13 +651,25 @@ def add_reference():
         return jsonify({'error': f'Could not add photo ({reason})'}), 400
 
     # Replace list references atomically for concurrent stream readers.
+    updated_refs = camera_state['reference_images'] + saved_names
     camera_state['reference_embeddings'] = camera_state['reference_embeddings'] + new_embeddings
-    camera_state['reference_images'] = camera_state['reference_images'] + saved_names
+    camera_state['reference_images'] = updated_refs
     if camera_state['reference_embedding'] is None and new_embeddings:
         camera_state['reference_embedding'] = new_embeddings[0]
     if not camera_state['active']:
         camera_state['active'] = True
         camera_state['uploaded_image'] = saved_names[0]
+
+    if supabase_store.enabled:
+        new_paths = dict(camera_state['uploaded_storage_paths'])
+        for name in saved_names:
+            local_p = os.path.join(app.config['UPLOAD_FOLDER'], name)
+            remote_p = supabase_store.upload_image(local_p, f"uploads/{name}")
+            if remote_p:
+                new_paths[name] = remote_p
+        camera_state['uploaded_storage_paths'] = new_paths
+        if camera_state['record_id']:
+            supabase_store.update_record(camera_state['record_id'], {'reference_images': updated_refs})
 
     print(f"[RECOGNITION] Added {len(saved_names)} photo(s). Total: {len(camera_state['reference_images'])} photos, {len(camera_state['reference_embeddings'])} embeddings.")
     return jsonify({
@@ -495,10 +727,9 @@ def set_ip_camera():
                 
                 # 2. Swap Camera safely under camera_lock
                 with camera_lock:
-                    old_camera = camera
+                    _release_camera_locked()
                     camera = test_cap
-                    if old_camera and old_camera.isOpened():
-                        old_camera.release()
+                    camera_grabber = CameraGrabber(test_cap)
                 
                 return jsonify({'status': 'ok', 'message': 'IP Camera connected successfully'})
             else:
@@ -514,12 +745,10 @@ def set_ip_camera():
         camera_state['ip_camera_url'] = None
         camera_state['using_ip_camera'] = False
         
-        # Release current IP camera if exists
+        # Release current IP camera grabber if exists
         with camera_lock:
-            if camera and camera.isOpened():
-                camera.release()
-            camera = None 
-            # get_camera() will automatically pick up index 0 next time
+            _release_camera_locked()
+            # get_camera_grabber() will automatically pick up index 0 next time
             
         return jsonify({'status': 'ok', 'message': 'Switched to device camera'})
 
@@ -631,11 +860,14 @@ def generate_multi_frames(cam_id):
         face_count = 0
         if face_rec and ref_bank:
             try:
+                slot = frame_index % 18
+                run_deep = deep_scan and camera_state['evidence_image'] is None
                 detections = face_rec.detect_crowd_faces(
                     frame,
                     deep_scan=deep_scan,
-                    include_tiles=deep_scan and (frame_index % 3 == 0),
-                    include_rotation=deep_scan and (frame_index % 6 == 0),
+                    include_full_res=run_deep and (slot in (3, 9, 15)),
+                    include_tiles=run_deep and (slot == 6),
+                    include_rotation=run_deep and (slot == 12),
                 )
                 face_count = len(detections)
                 found_match_in_frame = False
@@ -677,7 +909,7 @@ def generate_multi_frames(cam_id):
             cv2.putText(frame, 'IDENTITY VERIFIED', (10, 62), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 0), 2)
             save_evidence_image(raw_frame, cam_info['name'], best_match_score, best_match_box, face_count)
         
-        ret, buffer = cv2.imencode('.jpg', frame)
+        ret, buffer = _encode_stream_frame(frame)
         if ret:
             yield (b'--frame\r\n'
                    b'Content-Type: image/jpeg\r\n\r\n' + buffer.tobytes() + b'\r\n')
@@ -710,8 +942,49 @@ def status():
         'evidence_date': camera_state['evidence_date'],
         'evidence_camera': camera_state['evidence_camera'],
         'evidence_score': camera_state['evidence_score'],
+        'fps': camera_state['fps'],
+        'latency_ms': camera_state['latency_ms'],
+        'session_id': camera_state['session_id'],
+        'record_id': camera_state['record_id'],
+        'supabase': get_cached_supabase_status(),
         'multi_camera_count': len(multi_cameras)
     })
+
+@app.route('/records')
+def list_records():
+    """Return recognition records from Supabase (with signed image URLs) or local fallback."""
+    sb_status = get_cached_supabase_status(force=True)
+    if sb_status.get('table_ready'):
+        rows = supabase_store.list_records(limit=50)
+        if rows is not None:
+            return jsonify({'source': 'supabase', 'supabase': sb_status, 'records': rows})
+
+    # Graceful local fallback if Supabase SQL table is not created yet or offline.
+    folder = app.config['DETECTED_FOLDER']
+    local_records = []
+    if os.path.isdir(folder):
+        for name in os.listdir(folder):
+            if not name.lower().endswith(('.jpg', '.jpeg', '.png')):
+                continue
+            path = os.path.join(folder, name)
+            if not os.path.isfile(path):
+                continue
+            stat = os.stat(path)
+            local_records.append({
+                'id': name,
+                'status': 'matched',
+                'uploaded_filename': None,
+                'uploaded_image_url': None,
+                'evidence_filename': name,
+                'evidence_image_url': f'/detected_images/{name}',
+                'evidence_camera': 'Local Archive',
+                'match_score': None,
+                'detected_faces': None,
+                'created_at': time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(stat.st_mtime)),
+                'matched_at': time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(stat.st_mtime)),
+            })
+    local_records.sort(key=lambda r: r['created_at'], reverse=True)
+    return jsonify({'source': 'local', 'supabase': sb_status, 'records': local_records[:50]})
 
 @app.route('/evidence')
 def list_evidence():
@@ -746,6 +1019,15 @@ def video_feed():
 @app.route('/reset', methods=['POST'])
 def reset():
     global camera
+    old_record_id = camera_state['record_id']
+    had_evidence = camera_state['evidence_image'] is not None
+    if supabase_store.enabled and old_record_id and not had_evidence:
+        threading.Thread(
+            target=supabase_store.update_record,
+            args=(old_record_id, {'status': 'reset'}),
+            daemon=True,
+        ).start()
+
     camera_state['active'] = False
     camera_state['image_found'] = False
     camera_state['uploaded_image'] = None
@@ -754,11 +1036,14 @@ def reset():
     camera_state['reference_images'] = []
     camera_state['detected_faces'] = 0
     camera_state['match_score'] = 0.0
+    camera_state['session_id'] = None
+    camera_state['record_id'] = None
+    camera_state['uploaded_storage_paths'] = {}
     clear_evidence_state()
+    camera_state['fps'] = 0.0
+    camera_state['latency_ms'] = 0.0
     with camera_lock:
-        if camera and camera.isOpened():
-            camera.release()
-        camera = None
+        _release_camera_locked()
     return jsonify({'status': 'reset'})
 
 @app.route('/uploads/<filename>')

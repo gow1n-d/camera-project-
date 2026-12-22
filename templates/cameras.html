@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Camera &amp; Recognition Controls</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: 'Inter', sans-serif;
+            background: #0f172a;
+            color: #e2e8f0;
+            min-height: 100vh;
+            padding: 24px 16px 48px;
+        }
+        .container { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
+        .topbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
+        h1 { font-size: 1.35rem; color: #f8fafc; }
+        .card {
+            background: #1e293b;
+            border: 1px solid rgba(148, 163, 184, 0.16);
+            border-radius: 14px;
+            padding: 20px;
+        }
+        .card h2 { font-size: 0.95rem; color: #38bdf8; margin-bottom: 12px; }
+        .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+        input[type="text"], select {
+            flex: 1;
+            min-width: 180px;
+            padding: 10px 12px;
+            border-radius: 8px;
+            border: 1px solid rgba(148, 163, 184, 0.25);
+            background: #0f172a;
+            color: #f8fafc;
+            font-size: 0.88rem;
+        }
+        .btn {
+            padding: 9px 14px;
+            border-radius: 8px;
+            border: 1px solid rgba(148, 163, 184, 0.25);
+            background: #334155;
+            color: #f8fafc;
+            font-size: 0.84rem;
+            font-weight: 600;
+            cursor: pointer;
+            text-decoration: none;
+        }
+        .btn-primary { background: #22c55e; border-color: #22c55e; color: #052e16; }
+        .status-msg { margin-top: 10px; font-size: 0.84rem; color: #94a3b8; }
+        .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; margin-top: 14px; }
+        .cam-card { background: #0f172a; border: 1px solid rgba(148, 163, 184, 0.15); border-radius: 10px; overflow: hidden; }
+        .cam-header { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; font-size: 0.85rem; font-weight: 600; }
+        .cam-card img { width: 100%; display: block; }
+        label.toggle { display: flex; align-items: center; gap: 8px; font-size: 0.88rem; cursor: pointer; margin-top: 10px; color: #cbd5e1; }
+    </style>
+</head>
+
+<body>
+    <div class="container">
+        <div class="topbar">
+            <h1>Camera &amp; Recognition Controls</h1>
+            <a class="btn" href="/">← Back to Dashboard</a>
+        </div>
+
+        <section class="card">
+            <h2>Recognition Settings</h2>
+            <div class="row">
+                <select id="matchMode" onchange="updateSettings()">
+                    <option value="strict">Strict (0.45) - Fewer false matches</option>
+                    <option value="balanced" selected>Balanced (0.38) - Recommended</option>
+                    <option value="high_recall">High Recall (0.33) - Hard angles / blur</option>
+                </select>
+            </div>
+            <label class="toggle">
+                <input type="checkbox" id="deepScanToggle" checked onchange="updateSettings()">
+                <span>Crowd Deep Scan (backlit, distant, tilted faces)</span>
+            </label>
+            <div class="status-msg" id="settingsMsg">Changes apply immediately to active streams.</div>
+        </section>
+
+        <section class="card">
+            <h2>Primary IP Camera (leave empty for local webcam)</h2>
+            <div class="row">
+                <input type="text" id="ipInput" placeholder="rtsp://192.168.1.100:554/stream">
+                <button class="btn btn-primary" type="button" onclick="setIpCamera()">Connect</button>
+            </div>
+            <div class="status-msg" id="ipMsg">Using default device camera.</div>
+        </section>
+
+        <section class="card">
+            <h2>Multi-Camera Server</h2>
+            <div class="row">
+                <input type="text" id="multiName" placeholder="Camera Name (e.g., Entrance)" style="max-width:220px;">
+                <input type="text" id="multiUrl" placeholder="rtsp://192.168.1.x:554/stream">
+                <button class="btn btn-primary" type="button" onclick="addCamera()">+ Add Camera</button>
+            </div>
+            <div class="status-msg" id="multiMsg"></div>
+            <div class="grid" id="cameraGrid"></div>
+        </section>
+    </div>
+
+    <script>
+        const matchMode = document.getElementById('matchMode');
+        const deepScanToggle = document.getElementById('deepScanToggle');
+        const settingsMsg = document.getElementById('settingsMsg');
+        const ipMsg = document.getElementById('ipMsg');
+        const multiMsg = document.getElementById('multiMsg');
+        const cameraGrid = document.getElementById('cameraGrid');
+
+        async function loadSettings() {
+            try {
+                const res = await fetch('/status');
+                const data = await res.json();
+                if (data.mode) matchMode.value = data.mode;
+                if (typeof data.crowd_deep_scan === 'boolean') deepScanToggle.checked = data.crowd_deep_scan;
+            } catch (e) {}
+        }
+
+        async function updateSettings() {
+            try {
+                const res = await fetch('/set_settings', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ mode: matchMode.value, crowd_deep_scan: deepScanToggle.checked })
+                });
+                const data = await res.json();
+                settingsMsg.textContent = data.error || ('Saved: ' + data.mode + ' (' + data.threshold + '), Deep Scan: ' + (data.crowd_deep_scan ? 'ON' : 'OFF'));
+            } catch (e) {
+                settingsMsg.textContent = 'Failed to update settings.';
+            }
+        }
+
+        async function setIpCamera() {
+            const url = document.getElementById('ipInput').value.trim();
+            try {
+                const res = await fetch('/set_ip_camera', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ url })
+                });
+                const data = await res.json();
+                ipMsg.textContent = data.error || data.message;
+                ipMsg.style.color = data.error ? '#f87171' : '#4ade80';
+            } catch (e) {
+                ipMsg.textContent = 'Error connecting to camera.';
+            }
+        }
+
+        async function addCamera() {
+            const name = document.getElementById('multiName').value.trim() || undefined;
+            const url = document.getElementById('multiUrl').value.trim();
+            if (!url) {
+                multiMsg.textContent = 'Enter a camera URL.';
+                return;
+            }
+            multiMsg.textContent = 'Connecting...';
+            try {
+                const res = await fetch('/add_camera', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ name, url })
+                });
+                const data = await res.json();
+                multiMsg.textContent = data.error || data.message;
+                multiMsg.style.color = data.error ? '#f87171' : '#4ade80';
+                if (!data.error) {
+                    document.getElementById('multiName').value = '';
+                    document.getElementById('multiUrl').value = '';
+                    refreshCameras();
+                }
+            } catch (e) {
+                multiMsg.textContent = 'Error adding camera.';
+            }
+        }
+
+        async function removeCamera(camId) {
+            if (!confirm('Remove this camera?')) return;
+            await fetch('/remove_camera/' + encodeURIComponent(camId), { method: 'POST' });
+            refreshCameras();
+        }
+
+        async function refreshCameras() {
+            try {
+                const res = await fetch('/list_cameras');
+                const data = await res.json();
+                cameraGrid.replaceChildren();
+                const cams = data.cameras || [];
+                if (!cams.length) {
+                    const empty = document.createElement('div');
+                    empty.className = 'status-msg';
+                    empty.textContent = 'No additional cameras connected.';
+                    cameraGrid.appendChild(empty);
+                    return;
+                }
+                cams.forEach(cam => {
+                    const card = document.createElement('div');
+                    card.className = 'cam-card';
+                    const header = document.createElement('div');
+                    header.className = 'cam-header';
+                    const nameSpan = document.createElement('span');
+                    nameSpan.textContent = cam.name;
+                    const btn = document.createElement('button');
+                    btn.className = 'btn';
+                    btn.type = 'button';
+                    btn.textContent = 'Remove';
+                    btn.onclick = () => removeCamera(cam.id);
+                    header.append(nameSpan, btn);
+                    const img = document.createElement('img');
+                    img.src = '/video_feed/' + encodeURIComponent(cam.id) + '?t=' + Date.now();
+                    img.alt = cam.name;
+                    card.append(header, img);
+                    cameraGrid.appendChild(card);
+                });
+            } catch (e) {}
+        }
+
+        loadSettings();
+        refreshCameras();
+    </script>
+</body>
+
+</html>
