@@ -3,16 +3,18 @@
 
 **Purpose:** Complete technical documentation, independent innovation assessment, and presentation preparation.
 
-**Documentation Status:** Updated with latest repository code (`main`, commit `70132fa`, `2026-12-22`) — includes simple dashboard, Supabase integration, Vercel Python 3.12 + browser `getUserMedia()` support, latency optimizations, and modular IP/RTSP CCTV integration. **Part 8 (Individual Contribution)** and select administrative fields in **Part 1** remain marked `Needs Verification` pending project owner confirmation.
+**Documentation Status:** Updated with instant 1-frame capture & camera locator (latest push following `2d775d0`, `2026-12-22`). **Part 8 (Individual Contribution)** and select administrative fields in **Part 1** remain marked `Needs Verification` pending project owner confirmation.
 
 > **INSPECTION QUICK-INDEX (Features Added Since Initial Snapshot `664f31f`)**
 > - **Vercel Python 3.12 build & serverless paths (`98741fb`):** `requirements.txt` → `numpy==1.26.4`, `opencv-python-headless==4.8.1.78`, `flask-cors==6.0.2`, removed unused `pillow`; `/tmp` storage when `VERCEL` env var set; `__file__`-relative `models/` paths.
-> - **Simple Dashboard (`4b0f70f`, updated `50ca709`):** Clean `/` UI containing Upload Image → compact active live feed → side-by-side **Uploaded Image** vs **Evidence / Extracted Image** → **Saved Records**; advanced controls cleanly separated to `/cameras`.
-> - **Supabase Storage & DB (`4b0f70f`):** `supabase_db.py` (stdlib only, `apikey: sb_secret_...` header, private `camera-evidence` bucket created live, batch signed URLs, 30s status cache, graceful local fallback), `supabase_schema.sql` (`public.recognition_records` w/ RLS), `.env.example`, gitignored `.env`, `GET /records`.
+> - **Simple Dashboard (`4b0f70f`, updated `50ca709`, `13e5e3b`, `2d775d0`, latest):** Clean `/` UI containing Upload Image → compact active live feed → green **`Target Located`** camera locator banner → side-by-side **Uploaded Image** vs **Evidence / Extracted Image** → **Saved Records**; advanced controls cleanly separated to `/cameras`.
+> - **Instant Capture & Camera Locator (latest):** `CONFIRM_FRAMES_REQUIRED = 1` captures immediately on the very first matching frame (still strictly once per session). Tracks `camera_location`, `evidence_location`, `found_camera`, `found_location`, and `found_camera_id` across local USB, browser (`Browser Front/Rear Camera`), primary IP, and CCTV feeds; stamps `Camera @ Location` onto the evidence image footer; adds **Camera Location** field on `/cameras`, glowing green **`TARGET LOCATED HERE`** card highlight + `#cam-<id>` auto-scroll, **`Locate Camera`** jump link on `/`, and backwards-compatible Supabase `evidence_location` (`alter table` + `PGRST204` auto-fallback).
+> - **Supabase Storage & DB (`4b0f70f`, tightened `13e5e3b`, latest):** `supabase_db.py` (stdlib only, `apikey: sb_secret_...` header, private `camera-evidence` bucket created live, batch signed URLs, 30s status cache, shorter `6s`/`8s` timeouts, `PGRST204` location fallback, graceful local fallback), `supabase_schema.sql` (`public.recognition_records` w/ RLS + `evidence_location`), `.env.example`, gitignored `.env`, `GET /records`.
 > - **Video Capture & Recognition Latency (`4b0f70f`):** Fast every-frame `640×360` CLAHE detect (`31.9 ms`, **5.6× faster**), full `1280×720` SFace alignment + per-crop CLAHE, staggered 18-frame Deep Scan (never stacked; worst-case `661.4 ms` eliminated → `93.0 ms` max), `CameraGrabber` daemon thread, `≤960px` q75 stream encode (`12.6 ms`).
-> - **Deployed Browser Webcam & Stateless API (`50ca709`):** `getUserMedia()` + `<canvas>` overlay + mobile `Flip Camera` + non-overlapping `POST /recognize_frame` accepting validated `reference_embeddings` (`4×128`), sync Supabase upload & inline `evidence_data_url` on Vercel, local blob previews, stops calling API after 1 evidence capture, local *Use Server Camera* fallback.
-> - **IP Camera & Real-Time CCTV Setup (`70132fa`):** `cctv_manager.py` (URL allowlist `rtsp/rtsps/http/https`, password masking `***@`, FFmpeg RTSP TCP + 5s timeout, auto-reconnecting `CameraGrabber` `1s→2s→5s`, thread-safe `CCTVManager`), `POST /test_camera`, brand preset builder & in-place live telemetry grid on `/cameras` (XSS `innerHTML` fixed), `CCTV_SETUP.md`.
-> - **GitHub Push (`main`):** All 5 commits pushed cleanly to `https://github.com/gow1n-d/camera-project-.git` (`.env`, `uploads/`, `detected_images/`, `.venv/` excluded).
+> - **Deployed Browser Webcam & Stateless API (`50ca709`, hardened `13e5e3b`):** `getUserMedia()` + `<canvas>` overlay + mobile `Flip Camera` + non-overlapping `POST /recognize_frame` with `≤800px` q0.78 Vercel frames (`37.5 KB`), 5-decimal `float64`-rounded embeddings (`4.8 KB`/photo), `15s` `AbortController` timeout, exponential retry backoff (`500→4000 ms`), `250 ms` Vercel pacing, structured JSON `try/except`, auto-clearing exact error banner, sync Supabase upload & inline `evidence_data_url` on Vercel, local blob previews, local *Use Server Camera* fallback.
+> - **Stuck Bounding-Box Overlay Fix (`2d775d0`):** Added `clearOverlay()` helper in `templates/index.html` — flashes green `MATCH` box for `800 ms` on capture then clears cleanly (updating header to `Match Captured (Evidence Saved)`), and clears stale boxes on fatal errors, `2+` consecutive transient errors, camera stop, and Reset.
+> - **IP Camera & Real-Time CCTV Setup (`70132fa`, updated w/ location):** `cctv_manager.py` (URL allowlist `rtsp/rtsps/http/https`, password masking `***@`, FFmpeg RTSP TCP + 5s timeout, auto-reconnecting `CameraGrabber` `1s→2s→5s`, thread-safe `CCTVManager` w/ `location`), `POST /test_camera`, brand preset builder & in-place live telemetry grid on `/cameras` (XSS `innerHTML` fixed), `CCTV_SETUP.md`.
+> - **GitHub Repository (`main`):** https://github.com/gow1n-d/camera-project-.git (`.env`, `uploads/`, `detected_images/`, `.venv/` excluded).
 
 ---
 
@@ -27,7 +29,7 @@
 - **Project Status:** Prototype (working live app: local USB webcam, browser `getUserMedia()` Vercel-ready mode, real-time RTSP CCTV manager, Supabase Storage/DB client; legacy SQLite & `video_processor.py` remain decoupled)
 - **Project Start Date:** Needs Verification (earliest file modification timestamp in workspace is `2026-01-04`; Git initialized `2026-12-22`)
 - **Project Version:** Not Available (no version tag, `pyproject.toml`, or `setup.py` exists)
-- **GitHub Repository:** https://github.com/gow1n-d/camera-project-.git (branch `main`, latest code commit `70132fa`)
+- **GitHub Repository:** https://github.com/gow1n-d/camera-project-.git (branch `main`, latest commit `2d775d0`)
 - **Live Deployment URL:** Needs Verification (user deployed to Vercel; latest `70132fa` push ready for Vercel redeploy)
 - **Demo URL:** `http://127.0.0.1:5001` (active local server during session; default configured URL in `app.py` is `http://localhost:5000`; CCTV setup at `/cameras`)
 - **Documentation URL:** Not Available (local Markdown docs only: `README.md` and this dossier package)
@@ -514,7 +516,7 @@ All 20 routes verified directly from `app.app.url_map` (`19` custom + Flask `/st
 
 - **Repository Name:** `camera-project-` (local workspace directory: `c:\Users\gowin\Desktop\camera`)
 - **Repository URL:** https://github.com/gow1n-d/camera-project-.git
-- **Default Branch:** `main` (5 commits: `664f31f`, `98741fb`, `4b0f70f`, `50ca709`, `70132fa`)
+- **Default Branch:** `main` (7 commits: `664f31f`, `98741fb`, `4b0f70f`, `50ca709`, `70132fa`, `13e5e3b`, `2d775d0`)
 - **Total Modules:** `9` Python files (`app.py`, `face_recognition_module.py`, `cctv_manager.py`, `supabase_db.py`, `database.py`, `video_processor.py`, `download_models.py`, `check_cv2.py`, `test.py`) + `2` HTML templates (`templates/index.html`, `templates/cameras.html`) + `supabase_schema.sql`
 - **Main Entry Point:** `app.py` (`python app.py` runs port `5000` with `debug=True`; verified locally with `debug=False` on port `5001` and Vercel-compatible via exported `app` + `IS_VERCEL`)
 - **Project Structure:** Flat root-level Python modules with subdirectories for models, templates, uploads, detected evidence, extracted faces, virtual environment, and Copilot instructions.
@@ -535,11 +537,11 @@ camera/
 │   ├── face_detection_yunet_2023mar.onnx   # YuNet ONNX detector (232,589 B)
 │   └── face_recognition_sface_2021dec.onnx # SFace ONNX recognizer (38,696,353 B)
 ├── templates/
-│   ├── index.html                        # Simple dashboard: upload, browser camera, Uploaded vs Evidence, records (834 lines)
-│   └── cameras.html                      # IP camera & real-time CCTV setup + live telemetry grid (455 lines)
+│   ├── index.html                        # Simple dashboard: upload, browser camera, locator banner, Uploaded vs Evidence, records (935 lines)
+│   └── cameras.html                      # IP camera & real-time CCTV setup w/ location & locator highlight (505 lines)
 ├── uploads/                              # Local uploaded target photos (gitignored)
-├── app.py                                # Main Flask server, 19 custom routes, /recognize_frame, CCTV & Supabase (1,245 lines)
-├── cctv_manager.py                       # URL validation, masking, FFmpeg TCP RTSP, auto-reconnect CameraGrabber, CCTVManager (321 lines)
+├── app.py                                # Main Flask server, 19 custom routes, /recognize_frame, CCTV & Supabase (1,325 lines)
+├── cctv_manager.py                       # URL validation, masking, FFmpeg TCP RTSP, auto-reconnect CameraGrabber, CCTVManager (331 lines)
 ├── CCTV_SETUP.md                         # Brand RTSP URL table, quick start & security guide (52 lines)
 ├── check_cv2.py                          # OpenCV FaceDetectorYN/FaceRecognizerSF check (9 lines)
 ├── database.py                           # Decoupled legacy SQLite helper (87 lines)
@@ -548,8 +550,8 @@ camera/
 ├── people.db                             # Decoupled legacy SQLite DB (16,384 B; 1 test row/table)
 ├── README.md                             # Original README (outdated)
 ├── requirements.txt                      # Vercel Python 3.12-compatible pins (4 lines)
-├── supabase_db.py                        # Stdlib Supabase REST + private Storage client & .env loader (291 lines)
-├── supabase_schema.sql                   # One-time SQL DDL + RLS for public.recognition_records (25 lines)
+├── supabase_db.py                        # Stdlib Supabase REST + private Storage client & .env loader (314 lines)
+├── supabase_schema.sql                   # One-time SQL DDL + RLS + evidence_location (30 lines)
 ├── test.py                               # Legacy test script (broken)
 └── video_processor.py                    # Legacy multi-feed processor (broken import)
 ```
@@ -560,13 +562,13 @@ camera/
 
 | File Path | Purpose | Main Functions / Classes |
 |---|---|---|
-| `app.py` (1,245 lines) | Main Flask server, 19 custom routes, browser-camera `/recognize_frame`, MJPEG streams, evidence & Supabase orchestration | `render_evidence_image`, `save_evidence_image`, `draw_face_inset`, `_sync_evidence_to_supabase`, `get_cached_supabase_status`, `_encode_stream_frame`, `open_device_camera`, `get_camera_grabber`, `generate_frames`, `generate_multi_frames`, `create_reconnecting_frame`, `_parse_reference_embeddings`, `recognize_frame`, `test_camera`, `list_records`, `cameras_page`, plus all core routes |
+| `app.py` (1,325 lines) | Main Flask server, 19 custom routes, browser-camera `/recognize_frame`, instant capture (`CONFIRM_FRAMES_REQUIRED = 1`), camera locator, evidence & Supabase orchestration | `render_evidence_image`, `save_evidence_image`, `draw_face_inset`, `_sync_evidence_to_supabase`, `get_cached_supabase_status`, `_encode_stream_frame`, `open_device_camera`, `get_camera_grabber`, `generate_frames`, `generate_multi_frames`, `create_reconnecting_frame`, `_parse_reference_embeddings`, `recognize_frame`, `test_camera`, `list_records`, `cameras_page`, plus all core routes |
 | `face_recognition_module.py` (344 lines) | Thread-safe low-latency YuNet + SFace crowd engine | `enhance_clahe`, `_rotate_image_with_matrix`, `_map_box_back`, `_box_overlap`, `FaceRecognition` (`_detect_raw_locked`, `get_reference_embeddings`, `detect_crowd_faces`, `match_against_bank`, `compare`) |
-| `cctv_manager.py` (321 lines) | IP/RTSP/HTTP CCTV validation, masking, TCP FFmpeg, auto-reconnect & telemetry | `validate_camera_url`, `mask_camera_url`, `open_stream_capture`, `test_stream_connection`, `CameraGrabber`, `CCTVManager` |
-| `supabase_db.py` (291 lines) | Stdlib Supabase REST + private Storage client & `.env` loader | `load_env_file`, `SupabaseStore` (`status`, `ensure_bucket`, `upload_image`, `get_signed_urls`, `create_record`, `update_record`, `list_records`) |
-| `supabase_schema.sql` (25 lines) | One-time Supabase DDL + RLS | `public.recognition_records` + `idx_recognition_records_created_at` |
-| `templates/index.html` (834 lines) | Simple Upload → Compare → Records dashboard w/ browser `getUserMedia()` & `<canvas>` overlay | `startBrowserCamera`, `processNextBrowserFrame`, `drawDetections`, `flipCamera`, `startServerStream`, `uploadFiles`, `renderUploaded`, `renderEvidence`, `loadRecords`, `resetSession` |
-| `templates/cameras.html` (455 lines) | Brand-preset CCTV builder & flicker-free telemetry grid | `applyPreset`, `buildUrl`, `testCamera`, `addCamera`, `setPrimaryFromForm`, `revertPrimaryWebcam`, `removeCamera`, `refreshCameras` |
+| `cctv_manager.py` (331 lines) | IP/RTSP/HTTP CCTV validation, masking, TCP FFmpeg, auto-reconnect, `location` & telemetry | `validate_camera_url`, `mask_camera_url`, `open_stream_capture`, `test_stream_connection`, `CameraGrabber`, `CCTVManager` |
+| `supabase_db.py` (314 lines) | Stdlib Supabase REST + private Storage client, `PGRST204` location fallback & `.env` loader | `load_env_file`, `SupabaseStore` (`status`, `ensure_bucket`, `upload_image`, `get_signed_urls`, `_strip_optional_location`, `create_record`, `update_record`, `list_records`) |
+| `supabase_schema.sql` (30 lines) | One-time Supabase DDL + RLS + `evidence_location` upgrade | `public.recognition_records` + `idx_recognition_records_created_at` |
+| `templates/index.html` (935 lines) | Simple Upload → Locator Banner → Compare → Records dashboard w/ browser `getUserMedia()`, `<canvas>` overlay & `clearOverlay()` | `clearOverlay`, `startBrowserCamera`, `processNextBrowserFrame`, `drawDetections`, `flipCamera`, `startServerStream`, `uploadFiles`, `renderUploaded`, `renderEvidence`, `loadRecords`, `resetSession` |
+| `templates/cameras.html` (505 lines) | Brand-preset CCTV builder w/ `Camera Location`, locator banner, green `#cam-<id>` highlight & telemetry grid | `applyPreset`, `buildUrl`, `testCamera`, `addCamera`, `setPrimaryFromForm`, `revertPrimaryWebcam`, `removeCamera`, `refreshCameras` |
 | `CCTV_SETUP.md` (52 lines) | CCTV setup, RTSP brand paths, troubleshooting & security guide | Documentation |
 | `database.py` (87 lines) | Standalone SQLite layer (decoupled from `app.py`) | `Database` |
 | `video_processor.py` (131 lines) | Legacy multi-feed processor (broken import) | `VideoProcessor` |
@@ -788,6 +790,9 @@ camera/
 | Stateless Vercel browser-camera E2E | `IS_VERCEL=True`, wipe `camera_state` between `/upload` and `/recognize_frame` | Match & return inline HD JPEG; block dupes | **PASS**: `4×128` embeddings, matched `0.863` in **`84.0 ms`**, `206,550 B` base64 JPEG data URL, `evidence_saved=true` returned `None`, zero secret leak |
 | Supabase live Storage & connectivity | `SupabaseStore.ensure_bucket()` + `status()` | Private bucket created, REST reachable | **PASS**: `connected=True`, private bucket **`camera-evidence`** created; `table_ready=False` pending user running `supabase_schema.sql` |
 | CCTV Manager & live MJPEG simulator | In-process HTTP MJPEG server + invalid URL tests + dummy password | Block `file://`, mask creds, stream JPEG, disconnect cleanly | **PASS**: `file://`/Windows path `400`, password masked `***@`, `/test_camera` `226.6 ms` (`640×480`), `/add_camera` + `/list_cameras` (`online`) + `/video_feed/<id>` + `/remove_camera` passed |
+| `/recognize_frame` error hardening (`13e5e3b`) | `800px` q78 frame, `float64`-rounded embeddings, malformed JSON, corrupt JPEG, Vercel slots `1/10/20/30` | Small payloads, clean JSON errors, zero 500s | **PASS**: frame **`37,567 B`**, embeddings **`4,820 B`**, malformed → `200`, corrupt → JSON `400`, slots `1/10/20` `38.2–52.3 ms` (`0.869`), slot `30` evidence `96.6 ms` |
+| Stuck bounding-box fix JS syntax (`2d775d0`) | Extracted `<script>` from `templates/index.html` checked via `node --check` | Zero JS syntax errors | **PASS**: exit `0` *(visual flash timing pending live browser check)* |
+| Instant 1-frame capture + camera locator | `CONFIRM_FRAMES_REQUIRED==1`, `/recognize_frame` w/ `camera_location`, `/add_camera` w/ `location` (MJPEG sim), `PGRST204` fallback, `node --check` on both templates | Immediate capture on frame 1 w/ `found_camera`/`found_location` persisted & zero JS errors | **PASS**: `node --check` OK on both templates; `PGRST204` fallback folded `@ North Entrance`; instant capture **`0.821`** (`Main Gate CCTV @ North Gate - Ground Floor`); CCTV sim `East Cam @ East Wing Hall` |
 
 ## 9.3 Limitations
 
@@ -804,10 +809,12 @@ camera/
   3. ~~`templates/index.html` `innerHTML` XSS risk~~ — **FIXED** (safe DOM APIs used across both `index.html` and `cameras.html`).
   4. ~~`requirements.txt` version drift / Python 3.12 `numpy` build failure~~ — **FIXED** (`98741fb`).
   5. ~~Unvalidated camera URLs / exposed RTSP passwords~~ — **FIXED** (`70132fa`, `validate_camera_url()` + `mask_camera_url()`).
-  6. `app.py` defaults to `debug=True` on `0.0.0.0:5000` (unsafe outside local trusted testing).
-  7. `README.md` is outdated (documents `dlib`/`face_recognition`, `/extract_faces`, `/add_person`).
-  8. Minor: `GET /favicon.ico` returns `404`.
-  9. External port conflict noticed during session: another folder copy (`C:\Users\gowin\Desktop\camera - Copy - Copy - Copy\app.py`) was already running on port `5000`.
+  6. ~~Frequent sticky `Frame recognition error — retrying...` banner & oversized Vercel frames~~ — **FIXED** (`13e5e3b`, `≤800px` q0.78 frames, `float64`-rounded embeddings, backoff, `AbortController`, JSON error handler, auto-clearing banner).
+  7. ~~Frozen green bounding box stuck on live `<video>` after match or repeated errors~~ — **FIXED** (`2d775d0`, `clearOverlay()` flashes `800 ms` then clears cleanly).
+  8. `app.py` defaults to `debug=True` on `0.0.0.0:5000` (unsafe outside local trusted testing).
+  9. `README.md` is outdated (documents `dlib`/`face_recognition`, `/extract_faces`, `/add_person`).
+  10. Minor: `GET /favicon.ico` returns `404`.
+  11. External port conflict noticed during session: another folder copy (`C:\Users\gowin\Desktop\camera - Copy - Copy - Copy\app.py`) was already running on port `5000`.
 - **Incomplete modules:** `database.py` (unconnected), `video_processor.py` (broken), `extracted_faces/` (empty), multi-camera RTSP testing (unverified).
 - **Performance constraints:** CPU-only inference, single shared `self._lock`, MJPEG streaming (no H.264/WebRTC compression).
 - **Unresolved challenges:** Multi-target simultaneous search, long-term re-identification across clothes/back-view (no person Re-ID model), real-world crowded venue calibration.
@@ -990,7 +997,7 @@ Person Finder System is a local, zero-cloud-API web application built with Pytho
 | System Architecture | Complete | Updated for `cctv_manager.py`, `supabase_db.py`, browser `getUserMedia()`, `POST /recognize_frame`, `CameraGrabber` |
 | AI Technologies | Complete | Upstream OpenCV Zoo training datasets not verified inside repo |
 | Software Development | Complete | Updated (`19` custom routes, `templates/cameras.html`, `CCTV_SETUP.md`) |
-| Repository Analysis | Complete | Git repo live: https://github.com/gow1n-d/camera-project-.git (`main`, `70132fa`) |
+| Repository Analysis | Complete | Git repo live: https://github.com/gow1n-d/camera-project-.git (`main`, `2d775d0`) |
 | Innovation | Complete | Original human ideation vs AI assistance attribution |
 | Real-world Impact | Complete | No formal field/multi-identity quantitative impact study yet |
 | Individual Contribution | Needs Verification | Requires project owner's confirmation (`INDIVIDUAL_CONTRIBUTION_QUESTIONS.md`) |

@@ -1,7 +1,7 @@
 # Project Executive Summary
 
 **Project:** Person Finder System  
-**Repository:** https://github.com/gow1n-d/camera-project-.git (`main`, commit `70132fa`)  
+**Repository:** https://github.com/gow1n-d/camera-project-.git (`main`, commit `2d775d0`)  
 **Status:** Working Prototype (local + Vercel-ready browser camera + LAN RTSP CCTV module) — `2026-12-22`
 
 ---
@@ -21,9 +21,9 @@ Person Finder System is a lightweight Python/Flask web application that locates 
 ## 3. Complete Solution Built
 
 - **Simple Dashboard (`/`):** Only Upload Image → compact live feed while scanning → side-by-side **Uploaded Image** vs **Evidence / Extracted Image** → **Saved Records** (Supabase synced, graceful local fallback).
-- **Browser Webcam + Stateless API (Vercel-Ready):** `getUserMedia()` + `<canvas>` overlay + mobile **Flip Camera** posting frames to stateless `POST /recognize_frame` (sync Supabase upload + inline `evidence_data_url` fallback on Vercel).
-- **Low-Latency Crowd Engine (`face_recognition_module.py`):** Every-frame `640px` CLAHE detection (`31.9 ms`) aligned on full `1280×720`, staggered full-res/2×2 tile/`±20°` rotation passes (never stacked), 4-variant embedding bank, live sensitivity modes, and 2-frame confirmation.
-- **Single-Shot HD Evidence:** Strictly **one** clean `1280×720` JPEG (q95) per session with target box, zoomed `MATCHED FACE` inset, and camera/time/score/face-count footer.
+- **Browser Webcam + Stateless API (Vercel-Ready):** `getUserMedia()` + `<canvas>` overlay (auto-clearing via `clearOverlay()` `800 ms` after capture and on errors) + mobile **Flip Camera** posting compact `≤800px` frames (`37.5 KB`) + 5-decimal rounded embeddings (`4.8 KB`) with `15s` timeout & exponential backoff to hardened `POST /recognize_frame` (JSON `try/except`, sync Supabase w/ `6s`/`8s` timeouts + inline `evidence_data_url`).
+- **Low-Latency Crowd Engine (`face_recognition_module.py`):** Every-frame `640px` CLAHE detection (`31.9 ms`) aligned on full `1280×720`, staggered full-res/2×2 tile/`±20°` rotation passes (never stacked), 4-variant embedding bank, live sensitivity modes, and **instant 1-frame capture** (`CONFIRM_FRAMES_REQUIRED = 1`).
+- **Single-Shot HD Evidence & Camera Locator:** Strictly **one** clean `1280×720` JPEG (q95) per session captured immediately on match with target box, zoomed `MATCHED FACE` inset, and `Camera @ Location | date time | score | faces` footer — plus a green **Target Located** banner on `/` linking directly to the glowing **`TARGET LOCATED HERE`** CCTV card (`/cameras#cam-<id>`).
 - **Real-Time IP / RTSP CCTV Setup (`/cameras`, `cctv_manager.py`, `CCTV_SETUP.md`):** Brand preset builder (Hikvision, Dahua/CP Plus, Tapo, Reolink, Uniview, Android IP Webcam), URL allowlist, password masking, **Test Connection** (`POST /test_camera`), FFmpeg TCP + 5s timeout, auto-reconnecting `CameraGrabber`, and flicker-free live telemetry (`ONLINE` / `RECONNECTING`, `FPS`, `ms`, `Faces`).
 - **Supabase Integration (`supabase_db.py`, `supabase_schema.sql`):** Private `camera-evidence` Storage bucket (created live) + `public.recognition_records` table (RLS enabled) using stdlib HTTPS (`apikey: sb_secret_...`). Zero extra pip dependencies.
 
@@ -36,7 +36,7 @@ Person Finder System is a lightweight Python/Flask web application that locates 
 ## 5. Remaining User Actions & Known Gaps
 
 1. Run [supabase_schema.sql](supabase_schema.sql) once in Supabase Dashboard → SQL Editor to activate cloud DB records (`camera-evidence` bucket is already created).
-2. Add Supabase environment variables in Vercel and redeploy `main` (`70132fa`) to verify live browser-camera deployment.
+2. Add Supabase environment variables in Vercel and redeploy `main` (`2d775d0`) to verify live browser-camera deployment.
 3. Rotate `SUPABASE_SECRET_KEY` (previously pasted in chat).
 4. Test `/cameras` against real third-party RTSP CCTV hardware (requires local/LAN or VPN-connected server, not Vercel serverless).
 5. Remaining gaps: authentication/RBAC, multi-identity FAR/FRR crowd benchmarking, multi-target simultaneous search, and legacy cleanup (`database.py`, broken `video_processor.py`, stale `test.py` & `README.md`).

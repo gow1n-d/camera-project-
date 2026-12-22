@@ -210,6 +210,21 @@ class SupabaseStore:
             print(f"[SUPABASE] Sign URLs failed: {e}")
             return {}
 
+    def _strip_optional_location(self, payload, err_body):
+        """Fallback when DB table predates evidence_location: fold location into evidence_camera."""
+        if "evidence_location" not in payload:
+            return None
+        if "evidence_location" not in err_body and "PGRST204" not in err_body:
+            return None
+        retry = dict(payload)
+        loc = retry.pop("evidence_location", None)
+        cam = retry.get("evidence_camera")
+        if loc and cam and loc.lower() not in cam.lower():
+            retry["evidence_camera"] = f"{cam} @ {loc}"
+        elif loc and not cam:
+            retry["evidence_camera"] = loc
+        return retry
+
     def create_record(self, payload):
         """Insert a recognition record row. Returns created row dict or None."""
         if not self.enabled:
@@ -228,7 +243,11 @@ class SupabaseStore:
                 return body[0]
             return None
         except urllib.error.HTTPError as e:
-            print(f"[SUPABASE] Insert HTTP {e.code}: {e.read().decode('utf-8', errors='replace')[:200]}")
+            err_body = e.read().decode("utf-8", errors="replace")
+            retry = self._strip_optional_location(payload, err_body) if e.code == 400 else None
+            if retry is not None:
+                return self.create_record(retry)
+            print(f"[SUPABASE] Insert HTTP {e.code}: {err_body[:200]}")
             return None
         except Exception as e:
             print(f"[SUPABASE] Insert failed: {e}")
@@ -253,7 +272,11 @@ class SupabaseStore:
                 return body[0]
             return None
         except urllib.error.HTTPError as e:
-            print(f"[SUPABASE] Update HTTP {e.code}: {e.read().decode('utf-8', errors='replace')[:200]}")
+            err_body = e.read().decode("utf-8", errors="replace")
+            retry = self._strip_optional_location(updates, err_body) if e.code == 400 else None
+            if retry is not None:
+                return self.update_record(record_id, retry)
+            print(f"[SUPABASE] Update HTTP {e.code}: {err_body[:200]}")
             return None
         except Exception as e:
             print(f"[SUPABASE] Update failed: {e}")

@@ -117,6 +117,19 @@
             font-size: 0.82rem;
             margin-bottom: 14px;
         }
+        .locator-banner {
+            padding: 14px 18px;
+            border-radius: 12px;
+            background: rgba(34, 197, 94, 0.14);
+            border: 1px solid rgba(34, 197, 94, 0.6);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 12px;
+            flex-wrap: wrap;
+        }
+        .locator-banner strong { color: #4ade80; font-size: 0.96rem; display: block; }
+        .locator-banner span { color: #dcfce7; font-size: 0.83rem; }
         .records-list { display: flex; flex-direction: column; gap: 10px; }
         .record-row {
             display: grid;
@@ -189,6 +202,15 @@
                 <canvas id="overlayCanvas" class="hidden"></canvas>
                 <img id="serverVideoFeed" src="" alt="Server camera feed" class="hidden">
             </div>
+        </section>
+
+        <!-- Instant Camera Locator Banner (shown as soon as a match is captured) -->
+        <section class="locator-banner hidden" id="locatorBanner">
+            <div>
+                <strong id="locatorTitle">Target Located</strong>
+                <span id="locatorDetail"></span>
+            </div>
+            <a class="btn btn-primary hidden" id="locatorLink" href="/cameras">Locate Camera</a>
         </section>
 
         <!-- Step 2: Uploaded Image vs Extracted / Evidence Image -->
@@ -269,6 +291,10 @@
         const recordsTitle = document.getElementById('recordsTitle');
         const recordsList = document.getElementById('recordsList');
         const dbNotice = document.getElementById('dbNotice');
+        const locatorBanner = document.getElementById('locatorBanner');
+        const locatorTitle = document.getElementById('locatorTitle');
+        const locatorDetail = document.getElementById('locatorDetail');
+        const locatorLink = document.getElementById('locatorLink');
 
         let isServerless = false;
         let activeMode = 'balanced';
@@ -384,15 +410,19 @@
         function renderEvidence(ev) {
             if (!ev || !ev.evidence_image) {
                 setStageImage(evidenceStage, null, '', sessionActive ? 'Scanning camera for matching face...' : 'Waiting for match evidence...');
-                evidenceMeta.textContent = 'One clear HD evidence image is saved automatically on match';
+                evidenceMeta.textContent = 'One clear HD evidence image is captured instantly on match';
                 evidenceOpen.classList.add('hidden');
                 evidenceDownload.classList.add('hidden');
+                locatorBanner.classList.add('hidden');
                 return;
             }
             const url = ev.evidence_data_url || ev.evidence_url || ('/detected_images/' + encodeURIComponent(ev.evidence_image));
             setStageImage(evidenceStage, url, ev.evidence_image, '');
             const scoreStr = typeof ev.evidence_score === 'number' ? ev.evidence_score.toFixed(3) : '-';
-            evidenceMeta.textContent = (ev.evidence_camera || 'Camera') + ' · ' +
+            const camName = ev.evidence_camera || ev.found_camera || 'Camera';
+            const camLoc = ev.evidence_location || ev.found_location || '';
+            const where = (camLoc && camLoc.toLowerCase() !== camName.toLowerCase()) ? (camName + ' @ ' + camLoc) : camName;
+            evidenceMeta.textContent = where + ' · ' +
                 (ev.evidence_date || '') + ' ' + (ev.evidence_time || '') +
                 ' · Score: ' + scoreStr;
             evidenceOpen.href = ev.evidence_url || url;
@@ -400,6 +430,18 @@
             evidenceDownload.download = ev.evidence_image;
             evidenceOpen.classList.remove('hidden');
             evidenceDownload.classList.remove('hidden');
+
+            locatorTitle.textContent = 'Target Located — ' + where;
+            locatorDetail.textContent = 'Captured instantly at ' + (ev.evidence_date || '') + ' ' + (ev.evidence_time || '') + ' (Score ' + scoreStr + ')';
+            const camId = ev.evidence_camera_id || ev.found_camera_id;
+            if (camId) {
+                locatorLink.href = '/cameras#cam-' + encodeURIComponent(camId);
+                locatorLink.classList.remove('hidden');
+            } else {
+                locatorLink.href = '/cameras';
+                locatorLink.classList.toggle('hidden', isServerless);
+            }
+            locatorBanner.classList.remove('hidden');
         }
 
         function clearOverlay() {
@@ -540,7 +582,8 @@
             fd.append('frame_index', String(frameIndex));
             fd.append('consecutive_matches', String(consecutiveMatches));
             fd.append('evidence_saved', String(evidenceSaved));
-            fd.append('camera_name', facingMode === 'environment' ? 'Rear Camera' : 'Browser Camera');
+            fd.append('camera_name', facingMode === 'environment' ? 'Browser Rear Camera' : 'Browser Front Camera');
+            fd.append('camera_location', facingMode === 'environment' ? 'Browser Device (Rear)' : 'Browser Device (Front)');
             if (sessionId) fd.append('session_id', sessionId);
             if (recordId) fd.append('record_id', recordId);
             if (uploadedFilename) fd.append('uploaded_filename', uploadedFilename);
@@ -807,7 +850,10 @@
 
                     const details = document.createElement('span');
                     const ts = (row.matched_at || row.created_at || '').replace('T', ' ').slice(0, 19);
-                    details.textContent = (row.evidence_camera || 'Camera') + (ts ? ' · ' + ts : '');
+                    const rCam = row.evidence_camera || 'Camera';
+                    const rLoc = row.evidence_location || '';
+                    const rWhere = (rLoc && rLoc.toLowerCase() !== rCam.toLowerCase()) ? (rCam + ' @ ' + rLoc) : rCam;
+                    details.textContent = rWhere + (ts ? ' · ' + ts : '');
                     info.append(title, details);
                     item.appendChild(info);
 

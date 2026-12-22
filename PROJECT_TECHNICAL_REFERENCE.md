@@ -1,6 +1,6 @@
 # Project Technical Reference
 
-**Repository:** https://github.com/gow1n-d/camera-project-.git (`main`, latest code commit `70132fa`)  
+**Repository:** https://github.com/gow1n-d/camera-project-.git (`main`, latest code commit `2d775d0`)  
 **Workspace:** `c:\Users\gowin\Desktop\camera`  
 **Updated:** `2026-12-22`
 
@@ -63,12 +63,15 @@ create table if not exists public.recognition_records (
     evidence_filename text,
     evidence_storage_path text,
     evidence_camera text,
+    evidence_location text,
     match_score double precision,
     detected_faces integer default 0,
     mode text default 'balanced',
     created_at timestamptz not null default now(),
     matched_at timestamptz
 );
+alter table public.recognition_records
+    add column if not exists evidence_location text;
 create index if not exists idx_recognition_records_created_at
     on public.recognition_records (created_at desc);
 alter table public.recognition_records enable row level security;
@@ -117,7 +120,7 @@ alter table public.recognition_records enable row level security;
   - Stream encode (`960×540` q75): **`12.6 ms`** (was `24.8 ms`)
   - 18-frame cycle avg (+ encode): **`60.4 ms` (`16.6 FPS`)** — matches full hardware `15.0 FPS` webcam!
   - Post-match frame (+ encode): **`44.5 ms` (`22.5 FPS`)**
-  - Stateless `/recognize_frame` round-trip (decode + detect + evidence inset render + q95 JPEG + base64): **`84.0 ms`**
+  - Stateless `/recognize_frame` round-trip (`800px` q78 frame `37,567 B`, rounded embeddings `4,820 B`): **`38.2–52.3 ms`** on Vercel slots `1/10/20`, **`96.6 ms`** on match + evidence render (`0.869`); JS syntax check (`node --check`) passed for `clearOverlay()` (`800 ms` flash then clear, also clears on fatal / `2+` transient errors).
 - **Accuracy Checks:** Backlit `0.863`, 40% dark `0.788`, flipped `0.783`, `+20°` tilt `0.918`, 3-target distant synthetic crowd `3/3` matched.
 
 ---
@@ -126,13 +129,13 @@ alter table public.recognition_records enable row level security;
 
 | File | Lines | Bytes | Purpose |
 |---|---|---|---|
-| `app.py` | 1,245 | 52,014 | Main Flask app, routes, streaming, stateless `/recognize_frame`, evidence & Supabase orchestration |
+| `app.py` | 1,325 | 56,727 | Main Flask app, routes, instant capture (`CONFIRM_FRAMES_REQUIRED=1`), camera locator, stateless `/recognize_frame`, evidence & Supabase orchestration |
 | `face_recognition_module.py` | 344 | 15,195 | Thread-safe low-latency YuNet + SFace crowd detection/matching engine |
-| `cctv_manager.py` | 321 | 11,146 | URL validation, password masking, FFmpeg TCP RTSP, auto-reconnecting `CameraGrabber`, `CCTVManager` |
-| `supabase_db.py` | 291 | 10,910 | Stdlib Supabase REST + private Storage client & `.env` loader |
-| `templates/index.html` | 834 | 39,502 | Simple dashboard w/ browser `getUserMedia()`, `<canvas>` overlay, Uploaded vs Evidence viewer, Saved Records |
-| `templates/cameras.html` | 455 | 22,563 | Brand-preset IP/RTSP CCTV setup & in-place live telemetry grid |
-| `supabase_schema.sql` | 25 | 1,024 | One-time SQL schema + RLS for `public.recognition_records` |
+| `cctv_manager.py` | 331 | 11,475 | URL validation, password masking, FFmpeg TCP RTSP, auto-reconnecting `CameraGrabber`, `CCTVManager` w/ `location` |
+| `supabase_db.py` | 314 | 12,009 | Stdlib Supabase REST (`6s` timeout, `PGRST204` location fallback) + private Storage (`8s` upload timeout) client & `.env` loader |
+| `templates/index.html` | 935 | 44,679 | Simple dashboard w/ browser `getUserMedia()`, `<canvas>` overlay, `clearOverlay()`, green locator banner, timeout/backoff, Uploaded vs Evidence viewer, Saved Records |
+| `templates/cameras.html` | 505 | 25,607 | Brand-preset IP/RTSP CCTV setup w/ `Camera Location`, locator highlight & in-place live telemetry grid |
+| `supabase_schema.sql` | 30 | 1,216 | One-time SQL schema + RLS + `evidence_location` upgrade for `public.recognition_records` |
 | `CCTV_SETUP.md` | 52 | 3,505 | Brand RTSP URL table, setup & security guide |
 | `.env.example` | 5 | 206 | Secret-free env template |
 | `.gitignore` | 17 | 258 | Excludes `.env`, `.env.*`, `.venv/`, `__pycache__/`, `uploads/`, `detected_images/` |

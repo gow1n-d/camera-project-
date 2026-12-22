@@ -72,7 +72,7 @@ MATCH_MODES = {
     'balanced': 0.38,
     'high_recall': 0.33,
 }
-CONFIRM_FRAMES_REQUIRED = 2
+CONFIRM_FRAMES_REQUIRED = 1
 
 # Camera state
 camera_state = {
@@ -81,6 +81,11 @@ camera_state = {
     'uploaded_image': None,
     'ip_camera_url': None,
     'using_ip_camera': False,
+    'camera_name': 'Device Camera',
+    'camera_location': 'Local Device',
+    'found_camera': None,
+    'found_location': None,
+    'found_camera_id': None,
     'reference_embedding': None,
     'reference_embeddings': [],
     'reference_images': [],
@@ -93,6 +98,7 @@ camera_state = {
     'evidence_time': None,
     'evidence_date': None,
     'evidence_camera': None,
+    'evidence_location': None,
     'evidence_score': None,
     'session_id': None,
     'record_id': None,
@@ -172,6 +178,7 @@ def _sync_evidence_to_supabase(snapshot):
             'evidence_filename': snapshot['filename'],
             'evidence_storage_path': ev_remote,
             'evidence_camera': snapshot['camera_name'],
+            'evidence_location': snapshot.get('camera_location'),
             'match_score': round(float(snapshot['score']), 3),
             'detected_faces': int(snapshot['face_count']),
             'matched_at': matched_iso,
@@ -199,13 +206,15 @@ def _sync_evidence_to_supabase(snapshot):
         print(f"[SUPABASE] Evidence sync error: {e}")
         return None
 
-def render_evidence_image(frame, camera_name, score, face_box=None, face_count=1, now=None):
+def render_evidence_image(frame, camera_name, score, face_box=None, face_count=1, now=None, camera_location=None):
     """Render annotated HD evidence JPEG array + metadata dict without mutating input frame."""
     if now is None:
         now = time.time()
     timestamp_str = time.strftime("%H:%M:%S", time.localtime(now))
     date_str = time.strftime("%Y-%m-%d", time.localtime(now))
     filename = f"detected_{uuid.uuid4().hex[:8]}_{int(now)}.jpg"
+    loc_text = (camera_location or '').strip()
+    source_label = f"{camera_name} @ {loc_text}" if (loc_text and loc_text.lower() != camera_name.lower()) else camera_name
 
     evidence_frame = frame.copy()
     h, w = evidence_frame.shape[:2]
@@ -221,8 +230,8 @@ def render_evidence_image(frame, camera_name, score, face_box=None, face_count=1
 
     bar_height = 38 if h >= 700 else 32
     bar_top = max(0, h - bar_height)
-    font_scale = 0.62 if h >= 700 else 0.52
-    label = f"{camera_name} | {date_str} {timestamp_str} | Score: {float(score):.2f} | Faces: {face_count}"
+    font_scale = 0.58 if h >= 700 else 0.48
+    label = f"{source_label} | {date_str} {timestamp_str} | Score: {float(score):.2f} | Faces: {face_count}"
     cv2.rectangle(evidence_frame, (0, bar_top), (w, h), (0, 0, 0), -1)
     cv2.putText(evidence_frame, label, (12, max(16, h - 11)),
                 cv2.FONT_HERSHEY_SIMPLEX, font_scale, (0, 255, 0), 1, cv2.LINE_AA)
@@ -232,6 +241,7 @@ def render_evidence_image(frame, camera_name, score, face_box=None, face_count=1
         'time': timestamp_str,
         'date': date_str,
         'camera': camera_name,
+        'location': loc_text or camera_name,
         'score': round(float(score), 3),
         'face_count': int(face_count),
         'width': w,
@@ -240,19 +250,23 @@ def render_evidence_image(frame, camera_name, score, face_box=None, face_count=1
     return evidence_frame, meta
 
 def save_evidence_image(frame, camera_name, score, face_box=None, face_count=1,
-                        sync_now=None, override_context=None, allow_stateless=False):
-    """Save a clean, high-quality matched frame (with zoomed face inset) once per session."""
+                        sync_now=None, override_context=None, allow_stateless=False,
+                        camera_location=None, camera_id=None):
+    """Save a clean, high-quality matched frame (with zoomed face inset) instantly, once per session."""
     if sync_now is None:
         sync_now = IS_VERCEL
     sync_snapshot = None
     filename = None
     meta = None
     jpeg_bytes = None
+    loc_text = (camera_location or '').strip() or camera_name
     with evidence_lock:
         if not allow_stateless and camera_state['evidence_image'] is not None:
             return None
 
-        evidence_frame, meta = render_evidence_image(frame, camera_name, score, face_box, face_count)
+        evidence_frame, meta = render_evidence_image(
+            frame, camera_name, score, face_box, face_count, camera_location=loc_text
+        )
         filename = meta['filename']
         filepath = os.path.join(app.config['DETECTED_FOLDER'], filename)
 
@@ -272,6 +286,10 @@ def save_evidence_image(frame, camera_name, score, face_box=None, face_count=1,
         camera_state['evidence_time'] = meta['time']
         camera_state['evidence_date'] = meta['date']
         camera_state['evidence_camera'] = camera_name
+        camera_state['evidence_location'] = loc_text
+        camera_state['found_camera'] = camera_name
+        camera_state['found_location'] = loc_text
+        camera_state['found_camera_id'] = camera_id
         camera_state['evidence_score'] = meta['score']
         ctx = override_context or {}
         primary_up = ctx.get('uploaded_filename') or camera_state['uploaded_image']
@@ -281,6 +299,7 @@ def save_evidence_image(frame, camera_name, score, face_box=None, face_count=1,
             'filepath': filepath,
             'filename': filename,
             'camera_name': camera_name,
+            'camera_location': loc_text,
             'score': float(score),
             'face_count': face_count,
             'uploaded_filename': primary_up,
@@ -290,7 +309,7 @@ def save_evidence_image(frame, camera_name, score, face_box=None, face_count=1,
             'reference_images': ctx.get('reference_images') or list(camera_state['reference_images']),
             'mode': ctx.get('mode') or camera_state['mode'],
         }
-        print(f"[EVIDENCE] Saved {filepath} ({meta['width']}x{meta['height']}, {camera_name}, score={meta['score']:.3f}, faces={face_count})")
+        print(f"[EVIDENCE] INSTANT CAPTURE {filepath} ({meta['width']}x{meta['height']}, {camera_name} @ {loc_text}, score={meta['score']:.3f}, faces={face_count})")
 
     ev_remote = None
     if sync_snapshot and supabase_store.enabled:
@@ -302,18 +321,23 @@ def save_evidence_image(frame, camera_name, score, face_box=None, face_count=1,
     if allow_stateless:
         return {
             **meta,
+            'camera_id': camera_id,
             'jpeg_bytes': jpeg_bytes,
             'storage_path': ev_remote,
         }
     return filename
 
 def clear_evidence_state():
-    """Clear current session's evidence metadata so the next match can be captured."""
+    """Clear current session's evidence & camera locator metadata so the next match can be captured."""
     with evidence_lock:
         camera_state['evidence_image'] = None
         camera_state['evidence_time'] = None
         camera_state['evidence_date'] = None
         camera_state['evidence_camera'] = None
+        camera_state['evidence_location'] = None
+        camera_state['found_camera'] = None
+        camera_state['found_location'] = None
+        camera_state['found_camera_id'] = None
         camera_state['evidence_score'] = None
         camera_state['evidence_storage_path'] = None
 
@@ -501,11 +525,12 @@ def generate_frames():
             for (x, y, w, h) in faces:
                 cv2.rectangle(frame, (x, y), (x+w, y+h), (0, 255, 0), 2)
 
-        # Save evidence at full 1280x720 before downscaling preview for MJPEG stream.
+        # Save evidence INSTANTLY at full 1280x720 before downscaling preview for MJPEG stream.
         if confirmed_match and best_match_score is not None:
             cv2.putText(frame, 'IDENTITY VERIFIED', (10, 62), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 0), 2)
-            cam_label = 'IP Camera' if camera_state['using_ip_camera'] else 'Device Camera'
-            save_evidence_image(raw_frame, cam_label, best_match_score, best_match_box, face_count)
+            cam_label = camera_state['camera_name'] or ('IP Camera' if camera_state['using_ip_camera'] else 'Device Camera')
+            cam_loc = camera_state['camera_location'] or ('Primary IP Stream' if camera_state['using_ip_camera'] else 'Local Device')
+            save_evidence_image(raw_frame, cam_label, best_match_score, best_match_box, face_count, camera_location=cam_loc)
 
         # Track smooth latency & FPS metrics
         frame_ms = (time.perf_counter() - t_start) * 1000.0
@@ -755,6 +780,7 @@ def recognize_frame():
         deep_scan = camera_state['crowd_deep_scan'] if deep_scan_raw is None else (str(deep_scan_raw).lower() in ('1', 'true', 'yes'))
         evidence_saved = str(request.form.get('evidence_saved', 'false')).lower() in ('1', 'true', 'yes')
         camera_name = (request.form.get('camera_name') or 'Browser Camera').strip()[:48] or 'Browser Camera'
+        camera_location = (request.form.get('camera_location') or camera_name).strip()[:64] or camera_name
         try:
             frame_index = int(request.form.get('frame_index', '1'))
         except ValueError:
@@ -848,6 +874,7 @@ def recognize_frame():
                 sync_now=IS_VERCEL,
                 override_context=ctx,
                 allow_stateless=True,
+                camera_location=camera_location,
             )
             if isinstance(saved, dict):
                 ev_url = f"/detected_images/{saved['filename']}"
@@ -865,6 +892,8 @@ def recognize_frame():
                     'evidence_url': ev_url,
                     'evidence_data_url': ev_data_url,
                     'evidence_camera': saved['camera'],
+                    'evidence_location': saved['location'],
+                    'evidence_camera_id': saved.get('camera_id'),
                     'evidence_date': saved['date'],
                     'evidence_time': saved['time'],
                     'evidence_score': saved['score'],
@@ -907,12 +936,15 @@ def set_settings():
         camera_state['threshold'] = MATCH_MODES[mode]
     if 'crowd_deep_scan' in data:
         camera_state['crowd_deep_scan'] = bool(data['crowd_deep_scan'])
+    if 'camera_location' in data:
+        camera_state['camera_location'] = str(data['camera_location']).strip()[:64] or 'Local Device'
 
     return jsonify({
         'status': 'ok',
         'mode': camera_state['mode'],
         'threshold': camera_state['threshold'],
-        'crowd_deep_scan': camera_state['crowd_deep_scan']
+        'crowd_deep_scan': camera_state['crowd_deep_scan'],
+        'camera_location': camera_state['camera_location'],
     })
 
 @app.route('/set_ip_camera', methods=['POST'])
@@ -940,13 +972,20 @@ def set_ip_camera():
                 print(f"[IP CAMERA] Success. Switching to: {masked}")
                 camera_state['ip_camera_url'] = url
                 camera_state['using_ip_camera'] = True
+                camera_state['camera_name'] = str(data.get('name') or 'IP Camera').strip()[:48] or 'IP Camera'
+                camera_state['camera_location'] = str(data.get('location') or 'Primary IP Stream').strip()[:64] or 'Primary IP Stream'
                 
                 with camera_lock:
                     _release_camera_locked()
                     camera = test_cap
                     camera_grabber = CameraGrabber(test_cap, reconnect_url=url)
                 
-                return jsonify({'status': 'ok', 'message': 'IP Camera connected successfully', 'masked_url': masked})
+                return jsonify({
+                    'status': 'ok',
+                    'message': f"IP Camera connected ({camera_state['camera_name']} @ {camera_state['camera_location']})",
+                    'masked_url': masked,
+                    'location': camera_state['camera_location'],
+                })
             else:
                 test_cap.release()
                 print("[IP CAMERA] Failed to read frame")
@@ -959,6 +998,8 @@ def set_ip_camera():
         print("[IP CAMERA] Switching to Default Device Camera")
         camera_state['ip_camera_url'] = None
         camera_state['using_ip_camera'] = False
+        camera_state['camera_name'] = 'Device Camera'
+        camera_state['camera_location'] = 'Local Device'
         with camera_lock:
             _release_camera_locked()
         return jsonify({'status': 'ok', 'message': 'Switched to device camera', 'masked_url': ''})
@@ -990,14 +1031,16 @@ def add_camera():
     data = request.json or {}
     url = str(data.get('url', '')).strip()
     cam_name = data.get('name')
+    cam_location = data.get('location')
 
-    info, err = cctv_manager.add_camera(url, cam_name)
+    info, err = cctv_manager.add_camera(url, cam_name, cam_location)
     if err:
         return jsonify({'error': err}), 400
     return jsonify({
         'status': 'ok',
-        'message': f'CCTV "{info["name"]}" connected ({info["width"]}x{info["height"]})',
+        'message': f'CCTV "{info["name"]}" @ {info["location"]} connected ({info["width"]}x{info["height"]})',
         'cam_id': info['cam_id'],
+        'location': info['location'],
         'masked_url': info['masked_url'],
     })
 
@@ -1099,7 +1142,15 @@ def generate_multi_frames(cam_id):
 
         if confirmed_match and best_match_score is not None:
             cv2.putText(frame, 'IDENTITY VERIFIED', (10, 62), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 0), 2)
-            save_evidence_image(raw_frame, cam_info['name'], best_match_score, best_match_box, face_count)
+            save_evidence_image(
+                raw_frame,
+                cam_info['name'],
+                best_match_score,
+                best_match_box,
+                face_count,
+                camera_location=cam_info.get('location') or cam_info['name'],
+                camera_id=cam_id,
+            )
 
         frame_ms = (time.perf_counter() - t_start) * 1000.0
         smooth_latency = frame_ms if smooth_latency == 0.0 else (0.75 * smooth_latency + 0.25 * frame_ms)
@@ -1154,6 +1205,12 @@ def status():
         'evidence_time': camera_state['evidence_time'],
         'evidence_date': camera_state['evidence_date'],
         'evidence_camera': camera_state['evidence_camera'],
+        'evidence_location': camera_state['evidence_location'],
+        'found_camera': camera_state['found_camera'],
+        'found_location': camera_state['found_location'],
+        'found_camera_id': camera_state['found_camera_id'],
+        'camera_name': camera_state['camera_name'],
+        'camera_location': camera_state['camera_location'],
         'evidence_score': camera_state['evidence_score'],
         'fps': camera_state['fps'],
         'latency_ms': camera_state['latency_ms'],

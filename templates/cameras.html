@@ -67,7 +67,17 @@
         }
         .hidden { display: none !important; }
         .cam-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; margin-top: 14px; }
-        .cam-card { background: #0f172a; border: 1px solid rgba(148, 163, 184, 0.18); border-radius: 12px; overflow: hidden; }
+        .cam-card { background: #0f172a; border: 1px solid rgba(148, 163, 184, 0.18); border-radius: 12px; overflow: hidden; transition: border-color 0.2s, box-shadow 0.2s; }
+        .cam-card.located { border: 2px solid #22c55e; box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.22); }
+        .locator-banner {
+            padding: 13px 16px;
+            border-radius: 10px;
+            background: rgba(34, 197, 94, 0.14);
+            border: 1px solid rgba(34, 197, 94, 0.6);
+            color: #dcfce7;
+            font-size: 0.86rem;
+        }
+        .locator-banner strong { color: #4ade80; }
         .cam-header { display: flex; justify-content: space-between; align-items: center; padding: 10px 12px; gap: 8px; }
         .cam-title { font-size: 0.88rem; font-weight: 600; color: #f8fafc; }
         .badge {
@@ -102,6 +112,8 @@
         <div id="serverlessNotice" class="notice hidden">
             You are running on Vercel serverless. Direct LAN/RTSP CCTV cameras (<code>192.168.x.x</code>) require running <code>python app.py</code> locally on the same network (or a persistent VPS/VPN host). Browser webcam works on the main dashboard.
         </div>
+
+        <div id="locatedBanner" class="locator-banner hidden"></div>
 
         <div id="targetNotice" class="notice hidden">
             No target person photo is currently active — CCTV feeds will detect faces until you upload a target photo on the <a href="/" style="color:#fff; text-decoration:underline;">Dashboard</a>.
@@ -141,6 +153,10 @@
                 <label class="field">
                     Camera Name
                     <input type="text" id="camName" placeholder="e.g., Main Entrance CCTV">
+                </label>
+                <label class="field">
+                    Camera Location
+                    <input type="text" id="camLocation" placeholder="e.g., North Gate - Ground Floor">
                 </label>
             </div>
 
@@ -211,6 +227,8 @@
         const camPath = document.getElementById('camPath');
         const camUrl = document.getElementById('camUrl');
         const camName = document.getElementById('camName');
+        const camLocation = document.getElementById('camLocation');
+        const locatedBanner = document.getElementById('locatedBanner');
         const setupMsg = document.getElementById('setupMsg');
         const matchMode = document.getElementById('matchMode');
         const deepScanToggle = document.getElementById('deepScanToggle');
@@ -220,6 +238,8 @@
         const targetNotice = document.getElementById('targetNotice');
 
         let renderedIds = '';
+        let foundCameraId = null;
+        let scrolledToHash = false;
 
         function setMsg(el, text, kind) {
             el.textContent = text;
@@ -267,6 +287,21 @@
                 targetNotice.classList.toggle('hidden', Boolean(data.reference_count && data.reference_count > 0));
                 if (data.mode) matchMode.value = data.mode;
                 if (typeof data.crowd_deep_scan === 'boolean') deepScanToggle.checked = data.crowd_deep_scan;
+                foundCameraId = data.found_camera_id || null;
+                if (data.found_camera || data.evidence_camera) {
+                    const fc = data.found_camera || data.evidence_camera;
+                    const fl = data.found_location || data.evidence_location || '';
+                    const where = (fl && fl.toLowerCase() !== fc.toLowerCase()) ? (fc + ' @ ' + fl) : fc;
+                    locatedBanner.replaceChildren();
+                    const b = document.createElement('strong');
+                    b.textContent = 'TARGET LOCATED: ' + where;
+                    const s = document.createElement('span');
+                    s.textContent = ' · Captured ' + (data.evidence_date || '') + ' ' + (data.evidence_time || '');
+                    locatedBanner.append(b, s);
+                    locatedBanner.classList.remove('hidden');
+                } else {
+                    locatedBanner.classList.add('hidden');
+                }
             } catch (e) {}
         }
 
@@ -306,18 +341,20 @@
         async function addCamera() {
             const url = camUrl.value.trim();
             const name = camName.value.trim() || undefined;
+            const location = camLocation.value.trim() || undefined;
             if (!url) return setMsg(setupMsg, 'Enter a stream URL first.', 'error');
             setMsg(setupMsg, 'Adding CCTV stream...', 'info');
             try {
                 const res = await fetch('/add_camera', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ url, name })
+                    body: JSON.stringify({ url, name, location })
                 });
                 const data = await res.json();
                 if (!res.ok || data.error) return setMsg(setupMsg, data.error || 'Could not add camera.', 'error');
                 setMsg(setupMsg, data.message + ' (' + data.masked_url + ')', 'ok');
                 camName.value = '';
+                camLocation.value = '';
                 camPass.value = '';
                 camUrl.value = '';
                 refreshCameras(true);
@@ -328,13 +365,15 @@
 
         async function setPrimaryFromForm() {
             const url = camUrl.value.trim();
+            const name = camName.value.trim() || undefined;
+            const location = camLocation.value.trim() || undefined;
             if (!url) return setMsg(setupMsg, 'Enter a stream URL to set as primary.', 'error');
             setMsg(setupMsg, 'Switching primary camera...', 'info');
             try {
                 const res = await fetch('/set_ip_camera', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ url })
+                    body: JSON.stringify({ url, name, location })
                 });
                 const data = await res.json();
                 if (!res.ok || data.error) return setMsg(setupMsg, data.error || 'Switch failed.', 'error');
@@ -382,19 +421,21 @@
                         return;
                     }
                     cams.forEach(cam => {
+                        const isLocated = Boolean(cam.matched || (foundCameraId && cam.id === foundCameraId));
                         const card = document.createElement('div');
-                        card.className = 'cam-card';
+                        card.className = 'cam-card' + (isLocated ? ' located' : '');
+                        card.id = 'cam-' + cam.id;
                         card.dataset.camId = cam.id;
 
                         const header = document.createElement('div');
                         header.className = 'cam-header';
                         const title = document.createElement('span');
                         title.className = 'cam-title';
-                        title.textContent = cam.name;
+                        title.textContent = cam.name + (cam.location && cam.location !== cam.name ? ' · ' + cam.location : '');
                         const badge = document.createElement('span');
-                        badge.className = 'badge ' + (cam.matched ? 'matched' : cam.status);
+                        badge.className = 'badge ' + (isLocated ? 'matched' : cam.status);
                         badge.dataset.role = 'badge';
-                        badge.textContent = cam.matched ? 'MATCH FOUND' : cam.status;
+                        badge.textContent = isLocated ? 'TARGET LOCATED HERE' : cam.status;
                         header.append(title, badge);
 
                         const img = document.createElement('img');
@@ -423,16 +464,25 @@
                         card.append(header, img, meta, actions);
                         cameraGrid.appendChild(card);
                     });
+                    if (!scrolledToHash && window.location.hash) {
+                        const targetEl = document.getElementById(window.location.hash.slice(1));
+                        if (targetEl) {
+                            scrolledToHash = true;
+                            targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                        }
+                    }
                 } else {
                     // Update telemetry badges in-place without reloading MJPEG streams.
                     cams.forEach(cam => {
                         const card = cameraGrid.querySelector('[data-cam-id="' + cam.id + '"]');
                         if (!card) return;
+                        const isLocated = Boolean(cam.matched || (foundCameraId && cam.id === foundCameraId));
+                        card.className = 'cam-card' + (isLocated ? ' located' : '');
                         const badge = card.querySelector('[data-role="badge"]');
                         const perf = card.querySelector('[data-role="perf"]');
                         if (badge) {
-                            badge.className = 'badge ' + (cam.matched ? 'matched' : cam.status);
-                            badge.textContent = cam.matched ? 'MATCH FOUND' : cam.status;
+                            badge.className = 'badge ' + (isLocated ? 'matched' : cam.status);
+                            badge.textContent = isLocated ? 'TARGET LOCATED HERE' : cam.status;
                         }
                         if (perf) {
                             const errSuffix = cam.last_error ? ' · ' + cam.last_error : '';

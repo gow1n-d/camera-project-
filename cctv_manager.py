@@ -221,7 +221,7 @@ class CCTVManager:
         with self._lock:
             return len(self._cameras)
 
-    def add_camera(self, url, name=None):
+    def add_camera(self, url, name=None, location=None):
         valid, err = validate_camera_url(url)
         if not valid:
             return None, err
@@ -229,8 +229,9 @@ class CCTVManager:
         masked = mask_camera_url(url)
         with self._lock:
             cam_name = (name or "").strip()[:48] or f"CCTV {len(self._cameras) + 1}"
+            cam_location = (location or "").strip()[:64] or cam_name
 
-        print(f"[CCTV] Connecting: {cam_name} ({masked})")
+        print(f"[CCTV] Connecting: {cam_name} @ {cam_location} ({masked})")
         cap = open_stream_capture(url)
         if not cap or not cap.isOpened():
             if cap:
@@ -249,6 +250,7 @@ class CCTVManager:
             self._cameras[cam_id] = {
                 "id": cam_id,
                 "name": cam_name,
+                "location": cam_location,
                 "url": url,
                 "masked_url": masked,
                 "grabber": grabber,
@@ -260,8 +262,15 @@ class CCTVManager:
                 "detected_faces": 0,
                 "matched": False,
             }
-        print(f"[CCTV] Added {cam_name} ({cam_id}, {w}x{h})")
-        return {"cam_id": cam_id, "name": cam_name, "masked_url": masked, "width": int(w), "height": int(h)}, None
+        print(f"[CCTV] Added {cam_name} @ {cam_location} ({cam_id}, {w}x{h})")
+        return {
+            "cam_id": cam_id,
+            "name": cam_name,
+            "location": cam_location,
+            "masked_url": masked,
+            "width": int(w),
+            "height": int(h),
+        }, None
 
     def remove_camera(self, cam_id):
         with self._lock:
@@ -299,6 +308,7 @@ class CCTVManager:
             result.append({
                 "id": e["id"],
                 "name": e["name"],
+                "location": e.get("location") or e["name"],
                 "masked_url": e["masked_url"],
                 "active": e["active"],
                 "status": health["status"],
