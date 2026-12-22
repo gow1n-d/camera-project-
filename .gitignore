@@ -1,0 +1,12 @@
+# Virtual environment & Python cache
+.venv/
+__pycache__/
+*.py[cod]
+
+# Private personal & captured face images (keep local)
+uploads/
+detected_images/
+
+# OS / editor artifacts
+.DS_Store
+Thumbs.db

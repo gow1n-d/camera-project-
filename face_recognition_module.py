@@ -1,0 +1,312 @@
+
+import cv2
+import numpy as np
+import os
+import threading
+
+
+def enhance_clahe(bgr):
+    """Apply CLAHE on the LAB luminance channel to recover dark/backlit/shadowed faces."""
+    lab = cv2.cvtColor(bgr, cv2.COLOR_BGR2LAB)
+    l_ch, a_ch, b_ch = cv2.split(lab)
+    clahe = cv2.createCLAHE(clipLimit=2.2, tileGridSize=(8, 8))
+    enhanced = cv2.merge((clahe.apply(l_ch), a_ch, b_ch))
+    return cv2.cvtColor(enhanced, cv2.COLOR_LAB2BGR)
+
+
+def _rotate_image_with_matrix(image, angle_deg):
+    """Rotate image around its center without clipping corners; returns (rotated, M, inv_M)."""
+    h, w = image.shape[:2]
+    center = (w / 2.0, h / 2.0)
+    M = cv2.getRotationMatrix2D(center, angle_deg, 1.0)
+    cos_v = abs(M[0, 0])
+    sin_v = abs(M[0, 1])
+    new_w = int((h * sin_v) + (w * cos_v))
+    new_h = int((h * cos_v) + (w * sin_v))
+    M[0, 2] += (new_w / 2.0) - center[0]
+    M[1, 2] += (new_h / 2.0) - center[1]
+    rotated = cv2.warpAffine(image, M, (new_w, new_h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    inv_M = cv2.invertAffineTransform(M)
+    return rotated, inv_M
+
+
+def _map_box_back(face, inv_M, max_w, max_h):
+    """Project a bounding box from a rotated image back into original frame coordinates."""
+    x, y, bw, bh = float(face[0]), float(face[1]), float(face[2]), float(face[3])
+    corners = np.array([
+        [x, y, 1.0],
+        [x + bw, y, 1.0],
+        [x, y + bh, 1.0],
+        [x + bw, y + bh, 1.0],
+    ])
+    orig = corners @ inv_M.T
+    x1 = int(max(0, min(max_w - 1, np.floor(orig[:, 0].min()))))
+    y1 = int(max(0, min(max_h - 1, np.floor(orig[:, 1].min()))))
+    x2 = int(max(0, min(max_w, np.ceil(orig[:, 0].max()))))
+    y2 = int(max(0, min(max_h, np.ceil(orig[:, 1].max()))))
+    return (x1, y1, max(1, x2 - x1), max(1, y2 - y1))
+
+
+def _box_overlap(a, b):
+    """Return (iou, inter_over_min) for two (x, y, w, h) boxes."""
+    ax1, ay1, aw, ah = a
+    bx1, by1, bw, bh = b
+    ax2, ay2 = ax1 + aw, ay1 + ah
+    bx2, by2 = bx1 + bw, by1 + bh
+    ix1, iy1 = max(ax1, bx1), max(ay1, by1)
+    ix2, iy2 = min(ax2, bx2), min(ay2, by2)
+    if ix2 <= ix1 or iy2 <= iy1:
+        return 0.0, 0.0
+    inter = float((ix2 - ix1) * (iy2 - iy1))
+    area_a = float(max(1, aw * ah))
+    area_b = float(max(1, bw * bh))
+    union = area_a + area_b - inter
+    return inter / max(1.0, union), inter / min(area_a, area_b)
+
+
+class FaceRecognition:
+    def __init__(self):
+        self.detector_path = os.path.join("models", "face_detection_yunet_2023mar.onnx")
+        self.recognizer_path = os.path.join("models", "face_recognition_sface_2021dec.onnx")
+
+        if not os.path.exists(self.detector_path) or not os.path.exists(self.recognizer_path):
+            raise FileNotFoundError("Model files not found. Please run download_models.py")
+
+        self.detector = cv2.FaceDetectorYN.create(
+            self.detector_path,
+            "",
+            (320, 320),
+            0.55, 0.3, 5000
+        )
+        self.recognizer = cv2.FaceRecognizerSF.create(
+            self.recognizer_path,
+            ""
+        )
+
+        # OpenCV DNN/YuNet objects are not thread-safe when sharing setInputSize/detect.
+        self._lock = threading.Lock()
+        self.min_face_size = 20
+
+        # Thresholds (SFace recommended cosine threshold is 0.363)
+        self.cosine_threshold = 0.38
+        self.l2_threshold = 1.128
+
+    def _is_valid_face(self, face):
+        return float(face[2]) >= self.min_face_size and float(face[3]) >= self.min_face_size
+
+    def _detect_raw_locked(self, image):
+        """Detect valid faces while caller holds self._lock."""
+        h, w = image.shape[:2]
+        self.detector.setInputSize((w, h))
+        faces_result = self.detector.detect(image)
+        if faces_result[1] is None:
+            return []
+        return [face.copy() for face in faces_result[1] if self._is_valid_face(face)]
+
+    def _extract_feature_locked(self, image, face):
+        """Align and compute SFace embedding while caller holds self._lock."""
+        aligned = self.recognizer.alignCrop(image, face)
+        return self.recognizer.feature(aligned).copy(), aligned
+
+    def _find_best_reference_face(self, image):
+        """Locate the target face using raw, CLAHE, and rotation fallbacks."""
+        candidates = [(image, 0)]
+        clahe_img = enhance_clahe(image)
+        candidates.append((clahe_img, 0))
+        # Handle sideways, tilted, or upside-down uploaded photos.
+        for angle in (-20, 20, 90, -90, 180):
+            rot_img, _ = _rotate_image_with_matrix(clahe_img, angle)
+            candidates.append((rot_img, angle))
+
+        with self._lock:
+            for src_img, _ in candidates:
+                faces = self._detect_raw_locked(src_img)
+                if not faces:
+                    continue
+                best_face = max(faces, key=lambda f: float(f[2]) * float(f[3]) * float(f[14]))
+                return src_img, best_face
+        return None, None
+
+    def get_reference_embeddings(self, image):
+        """
+        Build a multi-condition embedding bank (original, flipped, CLAHE, CLAHE flipped)
+        from a reference photo to improve pose, angle, and lighting tolerance.
+        Returns (embeddings_list, best_face_box) or None if no face found.
+        """
+        if image is None:
+            return None
+
+        src_img, best_face = self._find_best_reference_face(image)
+        if best_face is None:
+            return None
+
+        embeddings = []
+        with self._lock:
+            try:
+                emb_orig, aligned = self._extract_feature_locked(src_img, best_face)
+                embeddings.append(emb_orig)
+
+                aligned_flip = cv2.flip(aligned, 1)
+                embeddings.append(self.recognizer.feature(aligned_flip).copy())
+
+                aligned_clahe = enhance_clahe(aligned)
+                embeddings.append(self.recognizer.feature(aligned_clahe).copy())
+
+                aligned_clahe_flip = cv2.flip(aligned_clahe, 1)
+                embeddings.append(self.recognizer.feature(aligned_clahe_flip).copy())
+            except Exception:
+                return None
+
+        return embeddings, best_face.copy()
+
+    def get_embedding(self, image):
+        """
+        Detect face and return embedding for the largest face.
+        Returns None if no face detected.
+        """
+        result = self.get_reference_embeddings(image)
+        if result is None:
+            return None
+        embeddings, best_face = result
+        return embeddings[0], best_face
+
+    def get_all_embeddings(self, image):
+        """
+        Detect all faces and return list of (embedding, face_box) for each.
+        """
+        if image is None:
+            return []
+
+        with self._lock:
+            faces = self._detect_raw_locked(image)
+            results = []
+            for face in faces:
+                try:
+                    embedding, _ = self._extract_feature_locked(image, face)
+                    results.append((embedding, face.copy()))
+                except Exception:
+                    continue
+            return results
+
+    def detect_crowd_faces(self, image, deep_scan=True, include_tiles=False, include_rotation=False):
+        """
+        Detect faces under crowd conditions (multi-person, distant, backlit, dim, tilted).
+        Returns deduplicated list of dicts: {'box': (x, y, w, h), 'score': float, 'embeddings': [...]}.
+        """
+        if image is None:
+            return []
+
+        h, w = image.shape[:2]
+        # Each entry: (box_in_orig, det_score, src_img, src_face, is_clahe)
+        candidates = []
+        clahe_img = enhance_clahe(image) if deep_scan else None
+
+        with self._lock:
+            # Pass 1: full raw frame
+            for face in self._detect_raw_locked(image):
+                x, y, bw, bh = int(max(0, face[0])), int(max(0, face[1])), int(face[2]), int(face[3])
+                bw = min(bw, w - x)
+                bh = min(bh, h - y)
+                if bw >= self.min_face_size and bh >= self.min_face_size:
+                    candidates.append(((x, y, bw, bh), float(face[14]), image, face, False))
+
+            if deep_scan and clahe_img is not None:
+                # Pass 2: full CLAHE-enhanced frame for dark/backlit/shadowed faces
+                for face in self._detect_raw_locked(clahe_img):
+                    x, y, bw, bh = int(max(0, face[0])), int(max(0, face[1])), int(face[2]), int(face[3])
+                    bw = min(bw, w - x)
+                    bh = min(bh, h - y)
+                    if bw >= self.min_face_size and bh >= self.min_face_size:
+                        candidates.append(((x, y, bw, bh), float(face[14]), clahe_img, face, True))
+
+                # Pass 3: overlapping 2x2 tiles on CLAHE frame for small/distant crowd faces
+                if include_tiles and w >= 320 and h >= 240:
+                    tw, th = int(w * 0.6), int(h * 0.6)
+                    for x0, y0 in ((0, 0), (w - tw, 0), (0, h - th), (w - tw, h - th)):
+                        tile = clahe_img[y0:y0 + th, x0:x0 + tw]
+                        for face in self._detect_raw_locked(tile):
+                            gx = int(max(0, x0 + face[0]))
+                            gy = int(max(0, y0 + face[1]))
+                            bw = min(int(face[2]), w - gx)
+                            bh = min(int(face[3]), h - gy)
+                            if bw >= self.min_face_size and bh >= self.min_face_size:
+                                candidates.append(((gx, gy, bw, bh), float(face[14]), tile, face, True))
+
+                # Pass 4: slight tilt scan (+20 / -20 deg) for leaning or angled heads
+                if include_rotation:
+                    for angle in (-20, 20):
+                        rot_img, inv_M = _rotate_image_with_matrix(clahe_img, angle)
+                        for face in self._detect_raw_locked(rot_img):
+                            box = _map_box_back(face, inv_M, w, h)
+                            if box[2] >= self.min_face_size and box[3] >= self.min_face_size:
+                                # Slightly prioritize upright detections during NMS tie-breaks.
+                                candidates.append((box, float(face[14]) * 0.96, rot_img, face, True))
+
+            # Deduplicate overlapping detections across passes (highest score first).
+            candidates.sort(key=lambda item: item[1], reverse=True)
+            kept = []
+            for item in candidates:
+                box = item[0]
+                duplicate = False
+                for existing in kept:
+                    iou, io_min = _box_overlap(box, existing[0])
+                    if iou > 0.42 or io_min > 0.68:
+                        duplicate = True
+                        break
+                if not duplicate:
+                    kept.append(item)
+
+            # Extract embedding(s) for each unique face.
+            results = []
+            for box, det_score, src_img, src_face, is_clahe in kept:
+                try:
+                    emb, aligned = self._extract_feature_locked(src_img, src_face)
+                    embeddings = [emb]
+                    if not is_clahe and deep_scan:
+                        # Add CLAHE embedding so backlit/dark faces also match cleanly.
+                        aligned_clahe = enhance_clahe(aligned)
+                        embeddings.append(self.recognizer.feature(aligned_clahe).copy())
+                    results.append({
+                        'box': box,
+                        'score': det_score,
+                        'embeddings': embeddings
+                    })
+                except Exception:
+                    continue
+
+            return results
+
+    def match_against_bank(self, face_embeddings, reference_embeddings, threshold=None):
+        """
+        Compare all embeddings of a detected face against the reference embedding bank.
+        Returns (is_match, best_score).
+        """
+        if not face_embeddings or not reference_embeddings:
+            return False, 0.0
+
+        thr = self.cosine_threshold if threshold is None else float(threshold)
+        best_score = -1.0
+        with self._lock:
+            for f_emb in face_embeddings:
+                for r_emb in reference_embeddings:
+                    score = float(self.recognizer.match(r_emb, f_emb, cv2.FaceRecognizerSF_FR_COSINE))
+                    if score > best_score:
+                        best_score = score
+
+        if best_score < -0.99:
+            return False, 0.0
+        return best_score >= thr, best_score
+
+    def compare(self, embedding1, embedding2):
+        """
+        Compare two embeddings using Cosine Similarity.
+        Returns (is_match, score)
+        """
+        if embedding1 is None or embedding2 is None:
+            return False, 0.0
+
+        with self._lock:
+            score = self.recognizer.match(embedding1, embedding2, cv2.FaceRecognizerSF_FR_COSINE)
+        is_match = score >= self.cosine_threshold
+
+        return is_match, float(score)

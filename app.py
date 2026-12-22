@@ -1,0 +1,768 @@
+from flask import Flask, request, jsonify, render_template, Response, send_from_directory
+from flask_cors import CORS
+import os
+import cv2
+import time
+import uuid
+import threading
+import numpy as np
+
+# Try to import our new module
+try:
+    from face_recognition_module import FaceRecognition
+    FACE_REC_AVAILABLE = True
+except Exception as e:
+    print(f"Warning: face_recognition_module issue: {e}")
+    FACE_REC_AVAILABLE = False
+
+app = Flask(__name__)
+CORS(app)
+
+app.config['UPLOAD_FOLDER'] = 'uploads'
+app.config['DETECTED_FOLDER'] = 'detected_images'
+os.makedirs(app.config['UPLOAD_FOLDER'], exist_ok=True)
+os.makedirs(app.config['DETECTED_FOLDER'], exist_ok=True)
+
+evidence_lock = threading.Lock()
+camera_lock = threading.Lock()
+
+# Initialize Face Recognition
+face_rec = None
+if FACE_REC_AVAILABLE:
+    try:
+        face_rec = FaceRecognition()
+        print("[INIT] Face Recognition module loaded.")
+    except Exception as e:
+        print(f"[ERROR] Failed to init Face Recognition: {e}")
+
+# Crowd recognition sensitivity presets
+MATCH_MODES = {
+    'strict': 0.45,
+    'balanced': 0.38,
+    'high_recall': 0.33,
+}
+CONFIRM_FRAMES_REQUIRED = 2
+
+# Camera state
+camera_state = {
+    'active': False,
+    'image_found': False,
+    'uploaded_image': None,
+    'ip_camera_url': None,
+    'using_ip_camera': False,
+    'reference_embedding': None,
+    'reference_embeddings': [],
+    'reference_images': [],
+    'mode': 'balanced',
+    'threshold': MATCH_MODES['balanced'],
+    'crowd_deep_scan': True,
+    'detected_faces': 0,
+    'match_score': 0.0,
+    'evidence_image': None,
+    'evidence_time': None,
+    'evidence_date': None,
+    'evidence_camera': None,
+    'evidence_score': None
+}
+
+def draw_face_inset(canvas, source_frame, face_box):
+    """Overlay a zoomed square close-up of the matched face so small crowd faces stay clear."""
+    h, w = source_frame.shape[:2]
+    x, y, bw, bh = face_box
+    side = int(max(bw, bh) * 1.7)
+    side = max(side, 60)
+    cx, cy = x + bw // 2, y + bh // 2
+    x1 = max(0, cx - side // 2)
+    y1 = max(0, cy - side // 2)
+    x2 = min(w, x1 + side)
+    y2 = min(h, y1 + side)
+    x1 = max(0, x2 - side)
+    y1 = max(0, y2 - side)
+
+    crop = source_frame[y1:y2, x1:x2]
+    if crop.size == 0:
+        return
+
+    inset_size = 180 if h >= 700 else 130
+    interp = cv2.INTER_CUBIC if crop.shape[0] < inset_size else cv2.INTER_AREA
+    inset = cv2.resize(crop, (inset_size, inset_size), interpolation=interp)
+
+    margin = 14
+    header_h = 22
+    bar_h = 38 if h >= 700 else 32
+    if inset_size + margin * 2 + header_h + bar_h >= h:
+        return
+
+    # Place top-right by default; move top-left if the matched face is in the top-right.
+    pos_y = margin + header_h
+    if x + bw > w - inset_size - margin * 2 and y < pos_y + inset_size:
+        pos_x = margin
+    else:
+        pos_x = w - inset_size - margin
+
+    cv2.rectangle(canvas, (pos_x - 2, pos_y - header_h), (pos_x + inset_size + 2, pos_y), (0, 180, 0), -1)
+    cv2.putText(canvas, "MATCHED FACE", (pos_x + 8, pos_y - 6),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.48, (0, 0, 0), 1, cv2.LINE_AA)
+    canvas[pos_y:pos_y + inset_size, pos_x:pos_x + inset_size] = inset
+    cv2.rectangle(canvas, (pos_x - 2, pos_y - 2), (pos_x + inset_size + 2, pos_y + inset_size + 2), (0, 255, 0), 2)
+
+def save_evidence_image(frame, camera_name, score, face_box=None, face_count=1):
+    """Save a clean, high-quality matched frame (with zoomed face inset) once per session."""
+    with evidence_lock:
+        if camera_state['evidence_image'] is not None:
+            return None
+
+        now = time.time()
+        timestamp_str = time.strftime("%H:%M:%S", time.localtime(now))
+        date_str = time.strftime("%Y-%m-%d", time.localtime(now))
+        filename = f"detected_{uuid.uuid4().hex[:8]}_{int(now)}.jpg"
+        filepath = os.path.join(app.config['DETECTED_FOLDER'], filename)
+
+        evidence_frame = frame.copy()
+        h, w = evidence_frame.shape[:2]
+
+        # Highlight only the matched face so the evidence image stays clean and unobstructed.
+        if face_box is not None:
+            x, y, bw, bh = face_box
+            cv2.rectangle(evidence_frame, (x, y), (x + bw, y + bh), (0, 255, 0), 2)
+            label_y = y - 10 if y > 24 else min(h - 40, y + bh + 22)
+            cv2.putText(evidence_frame, f"MATCH ({float(score):.2f})", (x, label_y),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 255, 0), 2, cv2.LINE_AA)
+            draw_face_inset(evidence_frame, frame, face_box)
+
+        bar_height = 38 if h >= 700 else 32
+        bar_top = max(0, h - bar_height)
+        font_scale = 0.62 if h >= 700 else 0.52
+        label = f"{camera_name} | {date_str} {timestamp_str} | Score: {float(score):.2f} | Faces: {face_count}"
+        cv2.rectangle(evidence_frame, (0, bar_top), (w, h), (0, 0, 0), -1)
+        cv2.putText(evidence_frame, label, (12, max(16, h - 11)),
+                    cv2.FONT_HERSHEY_SIMPLEX, font_scale, (0, 255, 0), 1, cv2.LINE_AA)
+
+        if not cv2.imwrite(filepath, evidence_frame, [int(cv2.IMWRITE_JPEG_QUALITY), 95]):
+            print(f"[EVIDENCE] Failed to save image: {filepath}")
+            return None
+
+        camera_state['evidence_image'] = filename
+        camera_state['evidence_time'] = timestamp_str
+        camera_state['evidence_date'] = date_str
+        camera_state['evidence_camera'] = camera_name
+        camera_state['evidence_score'] = round(float(score), 3)
+        print(f"[EVIDENCE] Saved {filepath} ({w}x{h}, {camera_name}, score={float(score):.3f}, faces={face_count})")
+        return filename
+
+def clear_evidence_state():
+    """Clear current session's evidence metadata so the next match can be captured."""
+    with evidence_lock:
+        camera_state['evidence_image'] = None
+        camera_state['evidence_time'] = None
+        camera_state['evidence_date'] = None
+        camera_state['evidence_camera'] = None
+        camera_state['evidence_score'] = None
+
+# Camera instance
+camera = None
+
+def open_device_camera():
+    """Open local webcam at 1280x720 HD (preferring DirectShow on Windows to avoid MSMF errors)."""
+    cap = cv2.VideoCapture(0, cv2.CAP_DSHOW) if os.name == 'nt' else cv2.VideoCapture(0)
+    if not cap.isOpened():
+        cap.release()
+        cap = cv2.VideoCapture(0)
+    if cap.isOpened():
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, 1280)
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 720)
+        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+    return cap
+
+def get_camera():
+    """Get camera - IP camera if set, otherwise device camera"""
+    global camera
+    
+    # If IP camera URL is set, use it
+    if camera_state['ip_camera_url']:
+        if camera is None or not camera.isOpened():
+            print(f"[CAMERA] Connecting to IP camera: {camera_state['ip_camera_url']}")
+            camera = cv2.VideoCapture(camera_state['ip_camera_url'])
+            if camera.isOpened():
+                camera_state['using_ip_camera'] = True
+                print("[CAMERA] IP camera connected successfully")
+            else:
+                print("[CAMERA] IP camera failed, falling back to device camera")
+                camera = open_device_camera()
+                camera_state['using_ip_camera'] = False
+    else:
+        # Use default device camera
+        if camera is None or not camera.isOpened():
+            camera = open_device_camera()
+            camera_state['using_ip_camera'] = False
+    
+    return camera
+
+def generate_frames():
+    """Generate video frames with multi-person crowd face recognition"""
+    # Fallback cascade if models fail
+    face_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + 'haarcascade_frontalface_default.xml')
+    frame_index = 0
+    consecutive_matches = 0
+    
+    while True:
+        # If camera not active, show waiting message
+        if not camera_state['active']:
+            frame = create_waiting_frame()
+            consecutive_matches = 0
+            yield (b'--frame\r\n'
+                   b'Content-Type: image/jpeg\r\n\r\n' + frame + b'\r\n')
+            time.sleep(0.1)
+            continue
+        
+        # Get camera and read a frame safely
+        with camera_lock:
+            cap = get_camera()
+            if cap is None or not cap.isOpened():
+                success, frame = False, None
+                cap_open = False
+            else:
+                cap_open = True
+                success, frame = cap.read()
+
+        if not cap_open:
+            frame = create_no_camera_frame()
+            yield (b'--frame\r\n'
+                   b'Content-Type: image/jpeg\r\n\r\n' + frame + b'\r\n')
+            time.sleep(0.5)
+            continue
+
+        if not success or frame is None:
+            time.sleep(0.05)
+            continue
+
+        frame_index += 1
+        # Keep an untouched copy for clean evidence capture before drawing stream overlays.
+        raw_frame = frame.copy()
+        
+        # --- Crowd Face Detection & Recognition Logic ---
+        best_match_score = None
+        best_match_box = None
+        confirmed_match = False
+        face_count = 0
+        ref_bank = camera_state['reference_embeddings']
+        threshold = camera_state['threshold']
+        deep_scan = camera_state['crowd_deep_scan']
+
+        if face_rec:
+            try:
+                include_tiles = deep_scan and (frame_index % 3 == 0)
+                include_rotation = deep_scan and (frame_index % 6 == 0)
+                detections = face_rec.detect_crowd_faces(
+                    frame,
+                    deep_scan=deep_scan,
+                    include_tiles=include_tiles,
+                    include_rotation=include_rotation,
+                )
+                face_count = len(detections)
+                camera_state['detected_faces'] = face_count
+
+                found_match_in_frame = False
+                for det in detections:
+                    x, y, w, h = det['box']
+                    if ref_bank:
+                        is_match, score = face_rec.match_against_bank(det['embeddings'], ref_bank, threshold)
+                        if is_match:
+                            found_match_in_frame = True
+                            if best_match_score is None or score > best_match_score:
+                                best_match_score = float(score)
+                                best_match_box = (x, y, w, h)
+                                camera_state['match_score'] = best_match_score
+
+                        color = (0, 255, 0) if is_match else (0, 0, 255)
+                        text = f"MATCH ({score:.2f})" if is_match else f"{score:.2f}"
+                        cv2.rectangle(frame, (x, y), (x+w, y+h), color, 2)
+                        cv2.putText(frame, text, (x, max(16, y-6)), cv2.FONT_HERSHEY_SIMPLEX, 0.55, color, 2)
+                    else:
+                        cv2.rectangle(frame, (x, y), (x+w, y+h), (255, 0, 0), 2)
+                        cv2.putText(frame, "Face", (x, max(16, y-6)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 0, 0), 2)
+
+                if found_match_in_frame and best_match_score is not None:
+                    consecutive_matches += 1
+                    # Confirm immediately on strong match, or after 2 consecutive frames to cut crowd false alarms.
+                    if consecutive_matches >= CONFIRM_FRAMES_REQUIRED or best_match_score >= threshold + 0.10:
+                        confirmed_match = True
+                else:
+                    consecutive_matches = 0
+
+                camera_state['image_found'] = confirmed_match
+
+            except Exception as e:
+                print(f"[Video Loop Error] {e}")
+                gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+                faces = face_cascade.detectMultiScale(gray, 1.3, 5)
+                face_count = len(faces)
+                camera_state['detected_faces'] = face_count
+                for (x, y, w, h) in faces:
+                    cv2.rectangle(frame, (x, y), (x+w, y+h), (0, 0, 255), 2)
+        else:
+            # Fallback to old cascade method
+            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+            faces = face_cascade.detectMultiScale(gray, 1.3, 5)
+            face_count = len(faces)
+            camera_state['detected_faces'] = face_count
+            camera_state['image_found'] = len(faces) > 0
+            for (x, y, w, h) in faces:
+                cv2.rectangle(frame, (x, y), (x+w, y+h), (0, 255, 0), 2)
+
+        # Add global status text
+        timestamp = time.strftime("%H:%M:%S")
+        mode_tag = "DEEP" if deep_scan else "FAST"
+        cv2.putText(frame, f"{timestamp} | Faces: {face_count} | {mode_tag} ({threshold:.2f})",
+                    (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 255), 2)
+        
+        if confirmed_match and best_match_score is not None:
+            cv2.putText(frame, 'IDENTITY VERIFIED', (10, 62), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 0), 2)
+            cam_label = 'IP Camera' if camera_state['using_ip_camera'] else 'Device Camera'
+            save_evidence_image(raw_frame, cam_label, best_match_score, best_match_box, face_count)
+        
+        ret, buffer = cv2.imencode('.jpg', frame)
+        if ret:
+            yield (b'--frame\r\n'
+                   b'Content-Type: image/jpeg\r\n\r\n' + buffer.tobytes() + b'\r\n')
+
+def create_waiting_frame():
+    """Frame shown when waiting for image upload"""
+    frame = np.zeros((480, 640, 3), dtype=np.uint8)
+    frame[:] = (40, 40, 50)
+    cv2.putText(frame, 'Upload User Image to Start', (130, 240), cv2.FONT_HERSHEY_SIMPLEX, 1, (255, 255, 255), 2)
+    ret, buffer = cv2.imencode('.jpg', frame)
+    return buffer.tobytes()
+
+def create_no_camera_frame():
+    """Frame when no camera available"""
+    frame = np.zeros((480, 640, 3), dtype=np.uint8)
+    frame[:] = (40, 40, 50)
+    cv2.putText(frame, 'No Camera Available', (170, 240), cv2.FONT_HERSHEY_SIMPLEX, 1, (100, 100, 255), 2)
+    ret, buffer = cv2.imencode('.jpg', frame)
+    return buffer.tobytes()
+
+@app.route('/')
+def index():
+    return render_template('index.html')
+
+def _process_uploaded_photos(files):
+    """Save uploaded photo(s) and build reference embeddings (orig, flip, CLAHE, CLAHE flip)."""
+    saved_names = []
+    new_embeddings = []
+    skipped = []
+
+    for photo in files:
+        if not photo or photo.filename == '':
+            continue
+        safe_name = os.path.basename(photo.filename)
+        filename = f"{uuid.uuid4().hex[:8]}_{safe_name}"
+        filepath = os.path.join(app.config['UPLOAD_FOLDER'], filename)
+        photo.save(filepath)
+
+        if face_rec:
+            img_bgr = cv2.imread(filepath)
+            if img_bgr is None:
+                skipped.append(f"{safe_name}: invalid image")
+                continue
+            result = face_rec.get_reference_embeddings(img_bgr)
+            if result is None:
+                skipped.append(f"{safe_name}: no face detected")
+                continue
+            embs, _ = result
+            new_embeddings.extend(embs)
+
+        saved_names.append(filename)
+
+    return saved_names, new_embeddings, skipped
+
+@app.route('/upload', methods=['POST'])
+def upload():
+    """Upload one or more reference photos of the target person and start camera."""
+    files = request.files.getlist('photo')
+    if not files:
+        return jsonify({'error': 'No photo provided'}), 400
+
+    try:
+        saved_names, new_embeddings, skipped = _process_uploaded_photos(files)
+    except Exception as e:
+        print(f"Error processing upload: {e}")
+        return jsonify({'error': 'Error processing face in image'}), 500
+
+    if not saved_names:
+        reason = '; '.join(skipped) if skipped else 'No valid image selected.'
+        return jsonify({'error': f'No usable face found! ({reason})'}), 400
+
+    camera_state['reference_embeddings'] = new_embeddings
+    camera_state['reference_embedding'] = new_embeddings[0] if new_embeddings else None
+    camera_state['reference_images'] = saved_names
+    camera_state['active'] = True
+    camera_state['uploaded_image'] = saved_names[0]
+    camera_state['image_found'] = False
+    camera_state['match_score'] = 0.0
+    camera_state['detected_faces'] = 0
+    clear_evidence_state()
+
+    print(f"[RECOGNITION] Registered {len(saved_names)} target photo(s), {len(new_embeddings)} embeddings.")
+    return jsonify({
+        'status': 'ok',
+        'message': f'Registered {len(saved_names)} target photo(s) ({len(new_embeddings)} angle/lighting variants). Camera started.',
+        'filename': saved_names[0],
+        'reference_images': saved_names,
+        'skipped': skipped
+    })
+
+@app.route('/add_reference', methods=['POST'])
+def add_reference():
+    """Append additional angle/lighting photo(s) of the same target person without resetting camera."""
+    files = request.files.getlist('photo')
+    if not files:
+        return jsonify({'error': 'No photo provided'}), 400
+
+    try:
+        saved_names, new_embeddings, skipped = _process_uploaded_photos(files)
+    except Exception as e:
+        print(f"Error adding reference photo: {e}")
+        return jsonify({'error': 'Error processing face in image'}), 500
+
+    if not saved_names:
+        reason = '; '.join(skipped) if skipped else 'No valid image selected.'
+        return jsonify({'error': f'Could not add photo ({reason})'}), 400
+
+    # Replace list references atomically for concurrent stream readers.
+    camera_state['reference_embeddings'] = camera_state['reference_embeddings'] + new_embeddings
+    camera_state['reference_images'] = camera_state['reference_images'] + saved_names
+    if camera_state['reference_embedding'] is None and new_embeddings:
+        camera_state['reference_embedding'] = new_embeddings[0]
+    if not camera_state['active']:
+        camera_state['active'] = True
+        camera_state['uploaded_image'] = saved_names[0]
+
+    print(f"[RECOGNITION] Added {len(saved_names)} photo(s). Total: {len(camera_state['reference_images'])} photos, {len(camera_state['reference_embeddings'])} embeddings.")
+    return jsonify({
+        'status': 'ok',
+        'message': f'Added {len(saved_names)} photo(s). Total target photos: {len(camera_state["reference_images"])}.',
+        'reference_images': camera_state['reference_images'],
+        'skipped': skipped
+    })
+
+@app.route('/set_settings', methods=['POST'])
+def set_settings():
+    """Update crowd recognition mode and deep-scan flag live."""
+    data = request.json or {}
+    if 'mode' in data:
+        mode = str(data['mode'])
+        if mode not in MATCH_MODES:
+            return jsonify({'error': 'Invalid mode'}), 400
+        camera_state['mode'] = mode
+        camera_state['threshold'] = MATCH_MODES[mode]
+    if 'crowd_deep_scan' in data:
+        camera_state['crowd_deep_scan'] = bool(data['crowd_deep_scan'])
+
+    return jsonify({
+        'status': 'ok',
+        'mode': camera_state['mode'],
+        'threshold': camera_state['threshold'],
+        'crowd_deep_scan': camera_state['crowd_deep_scan']
+    })
+
+@app.route('/set_ip_camera', methods=['POST'])
+def set_ip_camera():
+    """Set IP camera URL with validation"""
+    global camera
+    
+    data = request.json
+    if not data or 'url' not in data:
+        return jsonify({'error': 'IP camera URL required'}), 400
+    
+    url = data['url'].strip()
+    
+    if url:
+        print(f"[IP CAMERA] Validating URL: {url}")
+        # Test connection WITHOUT stopping current camera yet
+        test_cap = cv2.VideoCapture(url)
+        
+        if test_cap.isOpened():
+            # Try to read a frame to ensure stream is valid
+            ret, _ = test_cap.read()
+            if ret:
+                print(f"[IP CAMERA] Success. Switching to: {url}")
+                
+                # 1. Update State
+                camera_state['ip_camera_url'] = url
+                camera_state['using_ip_camera'] = True
+                
+                # 2. Swap Camera safely under camera_lock
+                with camera_lock:
+                    old_camera = camera
+                    camera = test_cap
+                    if old_camera and old_camera.isOpened():
+                        old_camera.release()
+                
+                return jsonify({'status': 'ok', 'message': 'IP Camera connected successfully'})
+            else:
+                test_cap.release()
+                print("[IP CAMERA] Failed to read frame")
+                return jsonify({'error': 'Connected to camera but failed to read stream'}), 400
+        else:
+            print("[IP CAMERA] Failed to open URL")
+            return jsonify({'error': 'Could not connect to camera URL'}), 400
+    else:
+        # Switch back to local device camera
+        print("[IP CAMERA] Switching to Default Device Camera")
+        camera_state['ip_camera_url'] = None
+        camera_state['using_ip_camera'] = False
+        
+        # Release current IP camera if exists
+        with camera_lock:
+            if camera and camera.isOpened():
+                camera.release()
+            camera = None 
+            # get_camera() will automatically pick up index 0 next time
+            
+        return jsonify({'status': 'ok', 'message': 'Switched to device camera'})
+
+# ============= MULTI-CAMERA SUPPORT =============
+
+# Store multiple cameras: { cam_id: { 'url': str, 'cap': VideoCapture, 'active': bool } }
+multi_cameras = {}
+
+@app.route('/add_camera', methods=['POST'])
+def add_camera():
+    """Add a new camera to the system"""
+    data = request.json
+    if not data or 'url' not in data:
+        return jsonify({'error': 'Camera URL required'}), 400
+    
+    url = data['url'].strip()
+    cam_name = data.get('name', f'Camera {len(multi_cameras) + 1}')
+    
+    if not url:
+        return jsonify({'error': 'Empty URL'}), 400
+    
+    # Generate unique ID
+    cam_id = uuid.uuid4().hex[:8]
+    
+    print(f"[MULTI-CAM] Adding camera: {cam_name} ({url})")
+    
+    # Test connection
+    test_cap = cv2.VideoCapture(url)
+    if test_cap.isOpened():
+        ret, _ = test_cap.read()
+        if ret:
+            multi_cameras[cam_id] = {
+                'url': url,
+                'name': cam_name,
+                'cap': test_cap,
+                'active': True
+            }
+            print(f"[MULTI-CAM] Camera {cam_id} connected successfully")
+            return jsonify({
+                'status': 'ok',
+                'message': f'Camera "{cam_name}" connected',
+                'cam_id': cam_id
+            })
+        else:
+            test_cap.release()
+            return jsonify({'error': 'Connected but failed to read stream'}), 400
+    else:
+        return jsonify({'error': 'Could not connect to camera URL'}), 400
+
+@app.route('/remove_camera/<cam_id>', methods=['POST'])
+def remove_camera(cam_id):
+    """Remove a camera from the system"""
+    if cam_id in multi_cameras:
+        if multi_cameras[cam_id]['cap'] and multi_cameras[cam_id]['cap'].isOpened():
+            multi_cameras[cam_id]['cap'].release()
+        del multi_cameras[cam_id]
+        print(f"[MULTI-CAM] Camera {cam_id} removed")
+        return jsonify({'status': 'ok', 'message': 'Camera removed'})
+    return jsonify({'error': 'Camera not found'}), 404
+
+@app.route('/list_cameras')
+def list_cameras():
+    """List all connected cameras"""
+    cameras = []
+    for cam_id, cam_info in multi_cameras.items():
+        cameras.append({
+            'id': cam_id,
+            'name': cam_info['name'],
+            'url': cam_info['url'],
+            'active': cam_info['active']
+        })
+    return jsonify({'cameras': cameras})
+
+def generate_multi_frames(cam_id):
+    """Generate frames for a specific camera with crowd recognition"""
+    face_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + 'haarcascade_frontalface_default.xml')
+    frame_index = 0
+    consecutive_matches = 0
+    
+    while True:
+        if cam_id not in multi_cameras:
+            break
+            
+        cam_info = multi_cameras[cam_id]
+        cap = cam_info['cap']
+        
+        if cap is None or not cap.isOpened():
+            # Try to reconnect
+            cap = cv2.VideoCapture(cam_info['url'])
+            multi_cameras[cam_id]['cap'] = cap
+            time.sleep(0.5)
+            continue
+        
+        success, frame = cap.read()
+        if not success or frame is None:
+            time.sleep(0.1)
+            continue
+
+        frame_index += 1
+        raw_frame = frame.copy()
+        ref_bank = camera_state['reference_embeddings']
+        threshold = camera_state['threshold']
+        deep_scan = camera_state['crowd_deep_scan']
+        
+        # Face detection and recognition
+        best_match_score = None
+        best_match_box = None
+        confirmed_match = False
+        face_count = 0
+        if face_rec and ref_bank:
+            try:
+                detections = face_rec.detect_crowd_faces(
+                    frame,
+                    deep_scan=deep_scan,
+                    include_tiles=deep_scan and (frame_index % 3 == 0),
+                    include_rotation=deep_scan and (frame_index % 6 == 0),
+                )
+                face_count = len(detections)
+                found_match_in_frame = False
+                
+                for det in detections:
+                    x, y, w, h = det['box']
+                    is_match, score = face_rec.match_against_bank(det['embeddings'], ref_bank, threshold)
+                    if is_match:
+                        found_match_in_frame = True
+                        if best_match_score is None or score > best_match_score:
+                            best_match_score = float(score)
+                            best_match_box = (x, y, w, h)
+                    
+                    color = (0, 255, 0) if is_match else (0, 0, 255)
+                    text = f"MATCH ({score:.2f})" if is_match else f"{score:.2f}"
+                    cv2.rectangle(frame, (x, y), (x+w, y+h), color, 2)
+                    cv2.putText(frame, text, (x, max(16, y-6)), cv2.FONT_HERSHEY_SIMPLEX, 0.55, color, 2)
+
+                if found_match_in_frame and best_match_score is not None:
+                    consecutive_matches += 1
+                    if consecutive_matches >= CONFIRM_FRAMES_REQUIRED or best_match_score >= threshold + 0.10:
+                        confirmed_match = True
+                else:
+                    consecutive_matches = 0
+                    
+            except Exception as e:
+                print(f"[MULTI-CAM {cam_id}] Error: {e}")
+        else:
+            # Just detect faces without recognition
+            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+            faces = face_cascade.detectMultiScale(gray, 1.3, 5)
+            face_count = len(faces)
+            for (x, y, w, h) in faces:
+                cv2.rectangle(frame, (x, y), (x+w, y+h), (255, 0, 0), 2)
+        
+        # Camera name overlay
+        cv2.putText(frame, f"{cam_info['name']} | Faces: {face_count}", (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 255), 2)
+        if confirmed_match and best_match_score is not None:
+            cv2.putText(frame, 'IDENTITY VERIFIED', (10, 62), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 0), 2)
+            save_evidence_image(raw_frame, cam_info['name'], best_match_score, best_match_box, face_count)
+        
+        ret, buffer = cv2.imencode('.jpg', frame)
+        if ret:
+            yield (b'--frame\r\n'
+                   b'Content-Type: image/jpeg\r\n\r\n' + buffer.tobytes() + b'\r\n')
+
+@app.route('/video_feed/<cam_id>')
+def video_feed_multi(cam_id):
+    """Video feed for a specific camera"""
+    if cam_id not in multi_cameras:
+        return "Camera not found", 404
+    return Response(generate_multi_frames(cam_id), mimetype='multipart/x-mixed-replace; boundary=frame')
+
+# ============= END MULTI-CAMERA =============
+
+@app.route('/status')
+def status():
+    return jsonify({
+        'active': camera_state['active'],
+        'image_found': camera_state['image_found'],
+        'uploaded_image': camera_state['uploaded_image'],
+        'reference_images': camera_state['reference_images'],
+        'reference_count': len(camera_state['reference_images']),
+        'mode': camera_state['mode'],
+        'threshold': camera_state['threshold'],
+        'crowd_deep_scan': camera_state['crowd_deep_scan'],
+        'detected_faces': camera_state['detected_faces'],
+        'using_ip_camera': camera_state['using_ip_camera'],
+        'match_score': round(float(camera_state['match_score']), 3),
+        'evidence_image': camera_state['evidence_image'],
+        'evidence_time': camera_state['evidence_time'],
+        'evidence_date': camera_state['evidence_date'],
+        'evidence_camera': camera_state['evidence_camera'],
+        'evidence_score': camera_state['evidence_score'],
+        'multi_camera_count': len(multi_cameras)
+    })
+
+@app.route('/evidence')
+def list_evidence():
+    """List collected evidence images sorted newest first."""
+    folder = app.config['DETECTED_FOLDER']
+    items = []
+    for name in os.listdir(folder):
+        if not name.lower().endswith(('.jpg', '.jpeg', '.png')):
+            continue
+        path = os.path.join(folder, name)
+        if not os.path.isfile(path):
+            continue
+        stat = os.stat(path)
+        items.append({
+            'filename': name,
+            'url': f'/detected_images/{name}',
+            'timestamp': int(stat.st_mtime),
+            'captured_at': time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(stat.st_mtime)),
+            'size_bytes': stat.st_size
+        })
+    items.sort(key=lambda item: item['timestamp'], reverse=True)
+    return jsonify({'evidence': items})
+
+@app.route('/detected_images/<filename>')
+def serve_detected(filename):
+    return send_from_directory(app.config['DETECTED_FOLDER'], filename)
+
+@app.route('/video_feed')
+def video_feed():
+    return Response(generate_frames(), mimetype='multipart/x-mixed-replace; boundary=frame')
+
+@app.route('/reset', methods=['POST'])
+def reset():
+    global camera
+    camera_state['active'] = False
+    camera_state['image_found'] = False
+    camera_state['uploaded_image'] = None
+    camera_state['reference_embedding'] = None
+    camera_state['reference_embeddings'] = []
+    camera_state['reference_images'] = []
+    camera_state['detected_faces'] = 0
+    camera_state['match_score'] = 0.0
+    clear_evidence_state()
+    with camera_lock:
+        if camera and camera.isOpened():
+            camera.release()
+        camera = None
+    return jsonify({'status': 'reset'})
+
+@app.route('/uploads/<filename>')
+def serve_upload(filename):
+    return send_from_directory(app.config['UPLOAD_FOLDER'], filename)
+
+if __name__ == '__main__':
+    app.run(debug=True, host='0.0.0.0', port=5000, threaded=True)
