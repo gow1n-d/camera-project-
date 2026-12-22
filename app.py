@@ -11,6 +11,14 @@ import datetime
 import numpy as np
 
 from supabase_db import SupabaseStore
+from cctv_manager import (
+    CCTVManager,
+    CameraGrabber,
+    mask_camera_url,
+    open_stream_capture,
+    test_stream_connection,
+    validate_camera_url,
+)
 
 # Try to import our new module
 try:
@@ -33,6 +41,7 @@ os.makedirs(app.config['DETECTED_FOLDER'], exist_ok=True)
 evidence_lock = threading.Lock()
 camera_lock = threading.Lock()
 supabase_store = SupabaseStore()
+cctv_manager = CCTVManager()
 _sb_status_cache = {'ts': 0.0, 'data': None}
 _sb_status_lock = threading.Lock()
 
@@ -95,50 +104,6 @@ camera_state = {
 
 STREAM_MAX_WIDTH = 960
 STREAM_JPEG_QUALITY = 75
-
-class CameraGrabber:
-    """Continuously reads the latest camera frame on a daemon thread to avoid stale buffers."""
-    def __init__(self, cap):
-        self.cap = cap
-        self._lock = threading.Lock()
-        self._frame = None
-        self._seq = 0
-        self._stopped = False
-        self._thread = threading.Thread(target=self._run, daemon=True)
-        self._thread.start()
-
-    def _run(self):
-        while not self._stopped:
-            if self.cap is None or not self.cap.isOpened():
-                time.sleep(0.05)
-                continue
-            ok, frame = self.cap.read()
-            if not ok or frame is None:
-                time.sleep(0.01)
-                continue
-            with self._lock:
-                self._frame = frame
-                self._seq += 1
-
-    def read_latest(self, last_seq=-1):
-        """Return (frame_copy_or_None, seq). Never blocks on camera I/O."""
-        with self._lock:
-            if self._frame is None or self._seq == last_seq:
-                return None, self._seq
-            return self._frame.copy(), self._seq
-
-    def is_opened(self):
-        return self.cap is not None and self.cap.isOpened()
-
-    def stop(self):
-        self._stopped = True
-        try:
-            self._thread.join(timeout=1.0)
-        except Exception:
-            pass
-        if self.cap and self.cap.isOpened():
-            self.cap.release()
-        self.cap = None
 
 camera_grabber = None
 
@@ -374,8 +339,8 @@ def get_camera():
     # If IP camera URL is set, use it
     if camera_state['ip_camera_url']:
         if camera is None or not camera.isOpened():
-            print(f"[CAMERA] Connecting to IP camera: {camera_state['ip_camera_url']}")
-            camera = cv2.VideoCapture(camera_state['ip_camera_url'])
+            print(f"[CAMERA] Connecting to IP camera: {mask_camera_url(camera_state['ip_camera_url'])}")
+            camera = open_stream_capture(camera_state['ip_camera_url'])
             if camera.isOpened():
                 camera_state['using_ip_camera'] = True
                 print("[CAMERA] IP camera connected successfully")
@@ -401,7 +366,8 @@ def get_camera_grabber():
         camera_grabber = None
     cap = get_camera()
     if cap is not None and cap.isOpened():
-        camera_grabber = CameraGrabber(cap)
+        rec_url = camera_state['ip_camera_url'] if camera_state['using_ip_camera'] else None
+        camera_grabber = CameraGrabber(cap, reconnect_url=rec_url)
     return camera_grabber
 
 def _release_camera_locked():
@@ -928,159 +894,139 @@ def set_settings():
 
 @app.route('/set_ip_camera', methods=['POST'])
 def set_ip_camera():
-    """Set IP camera URL with validation"""
-    global camera
+    """Set primary IP/RTSP/HTTP camera URL with validation, TCP transport, and auto-reconnect."""
+    global camera, camera_grabber
     
-    data = request.json
-    if not data or 'url' not in data:
+    data = request.json or {}
+    if 'url' not in data:
         return jsonify({'error': 'IP camera URL required'}), 400
     
-    url = data['url'].strip()
+    url = str(data['url']).strip()
     
     if url:
-        print(f"[IP CAMERA] Validating URL: {url}")
-        # Test connection WITHOUT stopping current camera yet
-        test_cap = cv2.VideoCapture(url)
+        valid, err = validate_camera_url(url)
+        if not valid:
+            return jsonify({'error': err}), 400
+        masked = mask_camera_url(url)
+        print(f"[IP CAMERA] Validating URL: {masked}")
+        test_cap = open_stream_capture(url)
         
         if test_cap.isOpened():
-            # Try to read a frame to ensure stream is valid
             ret, _ = test_cap.read()
             if ret:
-                print(f"[IP CAMERA] Success. Switching to: {url}")
-                
-                # 1. Update State
+                print(f"[IP CAMERA] Success. Switching to: {masked}")
                 camera_state['ip_camera_url'] = url
                 camera_state['using_ip_camera'] = True
                 
-                # 2. Swap Camera safely under camera_lock
                 with camera_lock:
                     _release_camera_locked()
                     camera = test_cap
-                    camera_grabber = CameraGrabber(test_cap)
+                    camera_grabber = CameraGrabber(test_cap, reconnect_url=url)
                 
-                return jsonify({'status': 'ok', 'message': 'IP Camera connected successfully'})
+                return jsonify({'status': 'ok', 'message': 'IP Camera connected successfully', 'masked_url': masked})
             else:
                 test_cap.release()
                 print("[IP CAMERA] Failed to read frame")
                 return jsonify({'error': 'Connected to camera but failed to read stream'}), 400
         else:
+            test_cap.release()
             print("[IP CAMERA] Failed to open URL")
             return jsonify({'error': 'Could not connect to camera URL'}), 400
     else:
-        # Switch back to local device camera
         print("[IP CAMERA] Switching to Default Device Camera")
         camera_state['ip_camera_url'] = None
         camera_state['using_ip_camera'] = False
-        
-        # Release current IP camera grabber if exists
         with camera_lock:
             _release_camera_locked()
-            # get_camera_grabber() will automatically pick up index 0 next time
-            
-        return jsonify({'status': 'ok', 'message': 'Switched to device camera'})
+        return jsonify({'status': 'ok', 'message': 'Switched to device camera', 'masked_url': ''})
 
-# ============= MULTI-CAMERA SUPPORT =============
+@app.route('/test_camera', methods=['POST'])
+def test_camera():
+    """Probe an IP/RTSP/HTTP CCTV URL without interrupting active streams."""
+    data = request.json or {}
+    url = str(data.get('url', '')).strip()
+    result = test_stream_connection(url)
+    if not result.get('ok'):
+        return jsonify(result), 400
+    return jsonify(result)
 
-# Store multiple cameras: { cam_id: { 'url': str, 'cap': VideoCapture, 'active': bool } }
-multi_cameras = {}
+# ============= MULTI-CAMERA REAL-TIME CCTV SUPPORT =============
+
+def create_reconnecting_frame(name, status_text='Reconnecting...'):
+    """Status frame shown while a dropped CCTV stream reconnects automatically."""
+    frame = np.zeros((480, 640, 3), dtype=np.uint8)
+    frame[:] = (24, 30, 46)
+    cv2.putText(frame, name[:32], (30, 210), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (255, 255, 255), 2)
+    cv2.putText(frame, status_text[:40], (30, 255), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 215, 255), 2)
+    ret, buffer = cv2.imencode('.jpg', frame)
+    return buffer.tobytes()
 
 @app.route('/add_camera', methods=['POST'])
 def add_camera():
-    """Add a new camera to the system"""
-    data = request.json
-    if not data or 'url' not in data:
-        return jsonify({'error': 'Camera URL required'}), 400
-    
-    url = data['url'].strip()
-    cam_name = data.get('name', f'Camera {len(multi_cameras) + 1}')
-    
-    if not url:
-        return jsonify({'error': 'Empty URL'}), 400
-    
-    # Generate unique ID
-    cam_id = uuid.uuid4().hex[:8]
-    
-    print(f"[MULTI-CAM] Adding camera: {cam_name} ({url})")
-    
-    # Test connection
-    test_cap = cv2.VideoCapture(url)
-    if test_cap.isOpened():
-        ret, _ = test_cap.read()
-        if ret:
-            multi_cameras[cam_id] = {
-                'url': url,
-                'name': cam_name,
-                'cap': test_cap,
-                'active': True
-            }
-            print(f"[MULTI-CAM] Camera {cam_id} connected successfully")
-            return jsonify({
-                'status': 'ok',
-                'message': f'Camera "{cam_name}" connected',
-                'cam_id': cam_id
-            })
-        else:
-            test_cap.release()
-            return jsonify({'error': 'Connected but failed to read stream'}), 400
-    else:
-        return jsonify({'error': 'Could not connect to camera URL'}), 400
+    """Add a new real-time IP/RTSP/HTTP CCTV camera with auto-reconnect."""
+    data = request.json or {}
+    url = str(data.get('url', '')).strip()
+    cam_name = data.get('name')
+
+    info, err = cctv_manager.add_camera(url, cam_name)
+    if err:
+        return jsonify({'error': err}), 400
+    return jsonify({
+        'status': 'ok',
+        'message': f'CCTV "{info["name"]}" connected ({info["width"]}x{info["height"]})',
+        'cam_id': info['cam_id'],
+        'masked_url': info['masked_url'],
+    })
 
 @app.route('/remove_camera/<cam_id>', methods=['POST'])
 def remove_camera(cam_id):
-    """Remove a camera from the system"""
-    if cam_id in multi_cameras:
-        if multi_cameras[cam_id]['cap'] and multi_cameras[cam_id]['cap'].isOpened():
-            multi_cameras[cam_id]['cap'].release()
-        del multi_cameras[cam_id]
-        print(f"[MULTI-CAM] Camera {cam_id} removed")
+    """Remove and disconnect a CCTV camera stream."""
+    if cctv_manager.remove_camera(cam_id):
         return jsonify({'status': 'ok', 'message': 'Camera removed'})
     return jsonify({'error': 'Camera not found'}), 404
 
 @app.route('/list_cameras')
 def list_cameras():
-    """List all connected cameras"""
-    cameras = []
-    for cam_id, cam_info in multi_cameras.items():
-        cameras.append({
-            'id': cam_id,
-            'name': cam_info['name'],
-            'url': cam_info['url'],
-            'active': cam_info['active']
-        })
-    return jsonify({'cameras': cameras})
+    """List all connected CCTV cameras with masked URLs and live telemetry."""
+    return jsonify({'cameras': cctv_manager.list_cameras()})
 
 def generate_multi_frames(cam_id):
-    """Generate frames for a specific camera with crowd recognition"""
+    """Generate low-latency MJPEG stream for a CCTV camera with shared CameraGrabber."""
     face_cascade = cv2.CascadeClassifier(cv2.data.haarcascades + 'haarcascade_frontalface_default.xml')
     frame_index = 0
     consecutive_matches = 0
+    last_seq = -1
+    smooth_latency = 0.0
+    fps_window_start = time.perf_counter()
+    fps_counter = 0
+    last_fps = 0.0
     
     while True:
-        if cam_id not in multi_cameras:
+        cam_info = cctv_manager.get_camera(cam_id)
+        if not cam_info:
             break
-            
-        cam_info = multi_cameras[cam_id]
-        cap = cam_info['cap']
-        
-        if cap is None or not cap.isOpened():
-            # Try to reconnect
-            cap = cv2.VideoCapture(cam_info['url'])
-            multi_cameras[cam_id]['cap'] = cap
-            time.sleep(0.5)
-            continue
-        
-        success, frame = cap.read()
-        if not success or frame is None:
-            time.sleep(0.1)
+
+        grabber = cam_info['grabber']
+        health = grabber.health()
+        frame, seq = grabber.read_latest(last_seq)
+        if frame is None:
+            if health['status'] != 'online':
+                placeholder = create_reconnecting_frame(cam_info['name'], health['last_error'] or 'Reconnecting...')
+                yield (b'--frame\r\n'
+                       b'Content-Type: image/jpeg\r\n\r\n' + placeholder + b'\r\n')
+                time.sleep(0.5)
+            else:
+                time.sleep(0.01)
             continue
 
+        last_seq = seq
+        t_start = time.perf_counter()
         frame_index += 1
         raw_frame = frame.copy()
         ref_bank = camera_state['reference_embeddings']
         threshold = camera_state['threshold']
         deep_scan = camera_state['crowd_deep_scan']
         
-        # Face detection and recognition
         best_match_score = None
         best_match_box = None
         confirmed_match = False
@@ -1119,23 +1065,40 @@ def generate_multi_frames(cam_id):
                         confirmed_match = True
                 else:
                     consecutive_matches = 0
-                    
             except Exception as e:
-                print(f"[MULTI-CAM {cam_id}] Error: {e}")
+                print(f"[CCTV {cam_id}] Error: {e}")
         else:
-            # Just detect faces without recognition
             gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
             faces = face_cascade.detectMultiScale(gray, 1.3, 5)
             face_count = len(faces)
             for (x, y, w, h) in faces:
                 cv2.rectangle(frame, (x, y), (x+w, y+h), (255, 0, 0), 2)
-        
-        # Camera name overlay
-        cv2.putText(frame, f"{cam_info['name']} | Faces: {face_count}", (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 255), 2)
+
         if confirmed_match and best_match_score is not None:
             cv2.putText(frame, 'IDENTITY VERIFIED', (10, 62), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 0), 2)
             save_evidence_image(raw_frame, cam_info['name'], best_match_score, best_match_box, face_count)
-        
+
+        frame_ms = (time.perf_counter() - t_start) * 1000.0
+        smooth_latency = frame_ms if smooth_latency == 0.0 else (0.75 * smooth_latency + 0.25 * frame_ms)
+        fps_counter += 1
+        elapsed_fps = time.perf_counter() - fps_window_start
+        if elapsed_fps >= 1.0:
+            last_fps = fps_counter / elapsed_fps
+            fps_counter = 0
+            fps_window_start = time.perf_counter()
+        cctv_manager.update_metrics(
+            cam_id,
+            fps=last_fps,
+            latency_ms=smooth_latency,
+            detected_faces=face_count,
+            matched=confirmed_match,
+        )
+
+        cv2.putText(
+            frame,
+            f"{cam_info['name']} | {last_fps:.1f} FPS ({smooth_latency:.0f}ms) | Faces: {face_count}",
+            (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (255, 255, 255), 2
+        )
         ret, buffer = _encode_stream_frame(frame)
         if ret:
             yield (b'--frame\r\n'
@@ -1143,8 +1106,8 @@ def generate_multi_frames(cam_id):
 
 @app.route('/video_feed/<cam_id>')
 def video_feed_multi(cam_id):
-    """Video feed for a specific camera"""
-    if cam_id not in multi_cameras:
+    """Video feed for a specific CCTV camera"""
+    if not cctv_manager.get_camera(cam_id):
         return "Camera not found", 404
     return Response(generate_multi_frames(cam_id), mimetype='multipart/x-mixed-replace; boundary=frame')
 
@@ -1175,7 +1138,7 @@ def status():
         'record_id': camera_state['record_id'],
         'supabase': get_cached_supabase_status(),
         'serverless': IS_VERCEL,
-        'multi_camera_count': len(multi_cameras)
+        'multi_camera_count': cctv_manager.count()
     })
 
 @app.route('/records')

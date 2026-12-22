@@ -4,7 +4,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Camera &amp; Recognition Controls</title>
+    <title>IP Camera &amp; Real-Time CCTV Setup</title>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <style>
         * { margin: 0; padding: 0; box-sizing: border-box; }
@@ -15,26 +15,28 @@
             min-height: 100vh;
             padding: 24px 16px 48px;
         }
-        .container { max-width: 980px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
+        .container { max-width: 1120px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
         .topbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
-        h1 { font-size: 1.35rem; color: #f8fafc; }
+        h1 { font-size: 1.4rem; color: #f8fafc; }
+        .subtitle { font-size: 0.84rem; color: #94a3b8; margin-top: 2px; }
         .card {
             background: #1e293b;
             border: 1px solid rgba(148, 163, 184, 0.16);
             border-radius: 14px;
             padding: 20px;
         }
-        .card h2 { font-size: 0.95rem; color: #38bdf8; margin-bottom: 12px; }
-        .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
-        input[type="text"], select {
-            flex: 1;
-            min-width: 180px;
-            padding: 10px 12px;
+        .card h2 { font-size: 0.96rem; color: #38bdf8; margin-bottom: 12px; }
+        .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
+        .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+        label.field { display: flex; flex-direction: column; gap: 5px; font-size: 0.78rem; color: #94a3b8; }
+        input[type="text"], input[type="password"], input[type="number"], select {
+            width: 100%;
+            padding: 9px 12px;
             border-radius: 8px;
             border: 1px solid rgba(148, 163, 184, 0.25);
             background: #0f172a;
             color: #f8fafc;
-            font-size: 0.88rem;
+            font-size: 0.86rem;
         }
         .btn {
             padding: 9px 14px;
@@ -42,77 +44,227 @@
             border: 1px solid rgba(148, 163, 184, 0.25);
             background: #334155;
             color: #f8fafc;
-            font-size: 0.84rem;
+            font-size: 0.83rem;
             font-weight: 600;
             cursor: pointer;
             text-decoration: none;
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
         }
+        .btn:hover { background: #475569; }
         .btn-primary { background: #22c55e; border-color: #22c55e; color: #052e16; }
-        .status-msg { margin-top: 10px; font-size: 0.84rem; color: #94a3b8; }
-        .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; margin-top: 14px; }
-        .cam-card { background: #0f172a; border: 1px solid rgba(148, 163, 184, 0.15); border-radius: 10px; overflow: hidden; }
-        .cam-header { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; font-size: 0.85rem; font-weight: 600; }
-        .cam-card img { width: 100%; display: block; }
-        label.toggle { display: flex; align-items: center; gap: 8px; font-size: 0.88rem; cursor: pointer; margin-top: 10px; color: #cbd5e1; }
+        .btn-primary:hover { background: #16a34a; }
+        .btn-danger { background: rgba(239, 68, 68, 0.16); border-color: rgba(239, 68, 68, 0.45); color: #fca5a5; }
+        .status-msg { margin-top: 10px; font-size: 0.83rem; color: #94a3b8; word-break: break-word; }
+        .notice {
+            padding: 11px 14px;
+            border-radius: 10px;
+            background: rgba(250, 204, 21, 0.1);
+            border: 1px solid rgba(250, 204, 21, 0.35);
+            color: #fde68a;
+            font-size: 0.83rem;
+        }
+        .hidden { display: none !important; }
+        .cam-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; margin-top: 14px; }
+        .cam-card { background: #0f172a; border: 1px solid rgba(148, 163, 184, 0.18); border-radius: 12px; overflow: hidden; }
+        .cam-header { display: flex; justify-content: space-between; align-items: center; padding: 10px 12px; gap: 8px; }
+        .cam-title { font-size: 0.88rem; font-weight: 600; color: #f8fafc; }
+        .badge {
+            padding: 3px 8px;
+            border-radius: 999px;
+            font-size: 0.7rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            border: 1px solid rgba(148, 163, 184, 0.3);
+            color: #cbd5e1;
+        }
+        .badge.online { color: #4ade80; border-color: rgba(34, 197, 94, 0.55); background: rgba(34, 197, 94, 0.1); }
+        .badge.reconnecting { color: #facc15; border-color: rgba(250, 204, 21, 0.5); background: rgba(250, 204, 21, 0.1); }
+        .badge.matched { color: #052e16; border-color: #22c55e; background: #4ade80; }
+        .cam-card img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; display: block; background: #020617; }
+        .cam-meta { padding: 8px 12px; font-size: 0.78rem; color: #94a3b8; display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+        .cam-actions { padding: 0 12px 10px; display: flex; gap: 8px; flex-wrap: wrap; }
+        label.toggle { display: flex; align-items: center; gap: 8px; font-size: 0.86rem; cursor: pointer; margin-top: 10px; color: #cbd5e1; }
     </style>
 </head>
 
 <body>
     <div class="container">
         <div class="topbar">
-            <h1>Camera &amp; Recognition Controls</h1>
+            <div>
+                <h1>IP Camera &amp; Real-Time CCTV Setup</h1>
+                <p class="subtitle">Connect RTSP / HTTP CCTV streams with auto-reconnect, live telemetry, and crowd recognition</p>
+            </div>
             <a class="btn" href="/">← Back to Dashboard</a>
         </div>
 
+        <div id="serverlessNotice" class="notice hidden">
+            You are running on Vercel serverless. Direct LAN/RTSP CCTV cameras (<code>192.168.x.x</code>) require running <code>python app.py</code> locally on the same network (or a persistent VPS/VPN host). Browser webcam works on the main dashboard.
+        </div>
+
+        <div id="targetNotice" class="notice hidden">
+            No target person photo is currently active — CCTV feeds will detect faces until you upload a target photo on the <a href="/" style="color:#fff; text-decoration:underline;">Dashboard</a>.
+        </div>
+
         <section class="card">
-            <h2>Recognition Settings</h2>
-            <div class="row">
-                <select id="matchMode" onchange="updateSettings()">
-                    <option value="strict">Strict (0.45) - Fewer false matches</option>
+            <h2>Crowd Detection Settings</h2>
+            <div class="row" style="margin-top:0;">
+                <select id="matchMode" onchange="updateSettings()" style="max-width:340px;">
+                    <option value="strict">Strict (0.45) - Fewer false matches in dense crowds</option>
                     <option value="balanced" selected>Balanced (0.38) - Recommended</option>
-                    <option value="high_recall">High Recall (0.33) - Hard angles / blur</option>
+                    <option value="high_recall">High Recall (0.33) - Hard angles / blur / distance</option>
                 </select>
             </div>
             <label class="toggle">
                 <input type="checkbox" id="deepScanToggle" checked onchange="updateSettings()">
-                <span>Crowd Deep Scan (backlit, distant, tilted faces)</span>
+                <span>Crowd Deep Scan (CLAHE lighting recovery, staggered tiles &amp; ±20° tilt)</span>
             </label>
-            <div class="status-msg" id="settingsMsg">Changes apply immediately to active streams.</div>
+            <div class="status-msg" id="settingsMsg">Applies immediately to all active CCTV feeds.</div>
         </section>
 
         <section class="card">
-            <h2>Primary IP Camera (leave empty for local webcam)</h2>
-            <div class="row">
-                <input type="text" id="ipInput" placeholder="rtsp://192.168.1.100:554/stream">
-                <button class="btn btn-primary" type="button" onclick="setIpCamera()">Connect</button>
+            <h2>Add IP Camera / Real-Time CCTV Stream</h2>
+            <div class="grid-2">
+                <label class="field">
+                    Camera Brand / Preset
+                    <select id="presetSelect" onchange="applyPreset()">
+                        <option value="custom">Custom RTSP / HTTP URL</option>
+                        <option value="android">Phone IP Webcam (HTTP MJPEG)</option>
+                        <option value="hikvision">Hikvision (RTSP)</option>
+                        <option value="dahua">Dahua / CP Plus (RTSP)</option>
+                        <option value="tapo">TP-Link Tapo (RTSP)</option>
+                        <option value="reolink">Reolink (RTSP)</option>
+                        <option value="uniview">Uniview (RTSP)</option>
+                    </select>
+                </label>
+                <label class="field">
+                    Camera Name
+                    <input type="text" id="camName" placeholder="e.g., Main Entrance CCTV">
+                </label>
             </div>
-            <div class="status-msg" id="ipMsg">Using default device camera.</div>
+
+            <div id="builderFields" class="grid-2 hidden" style="margin-top:10px;">
+                <label class="field">
+                    Host / IP Address
+                    <input type="text" id="camHost" placeholder="192.168.1.100" oninput="buildUrl()">
+                </label>
+                <label class="field">
+                    Port
+                    <input type="number" id="camPort" value="554" oninput="buildUrl()">
+                </label>
+                <label class="field">
+                    Username (optional)
+                    <input type="text" id="camUser" placeholder="viewer" oninput="buildUrl()">
+                </label>
+                <label class="field">
+                    Password (optional, masked)
+                    <input type="password" id="camPass" placeholder="••••••••" oninput="buildUrl()">
+                </label>
+                <label class="field" style="grid-column: 1 / -1;">
+                    Stream Path
+                    <input type="text" id="camPath" placeholder="/Streaming/Channels/101" oninput="buildUrl()">
+                </label>
+            </div>
+
+            <div style="margin-top:10px;">
+                <label class="field">
+                    Stream URL (RTSP / RTSPS / HTTP / HTTPS)
+                    <input type="text" id="camUrl" placeholder="rtsp://user:pass@192.168.1.100:554/stream1">
+                </label>
+            </div>
+
+            <div class="row">
+                <button class="btn" type="button" onclick="testCamera()">Test Connection</button>
+                <button class="btn btn-primary" type="button" onclick="addCamera()">+ Add CCTV Camera</button>
+                <button class="btn" type="button" onclick="setPrimaryFromForm()">Set as Primary</button>
+                <button class="btn" type="button" onclick="revertPrimaryWebcam()">Use Local USB Webcam</button>
+            </div>
+            <div class="status-msg" id="setupMsg">Passwords are masked in logs and API responses and never written to disk.</div>
         </section>
 
         <section class="card">
-            <h2>Multi-Camera Server</h2>
-            <div class="row">
-                <input type="text" id="multiName" placeholder="Camera Name (e.g., Entrance)" style="max-width:220px;">
-                <input type="text" id="multiUrl" placeholder="rtsp://192.168.1.x:554/stream">
-                <button class="btn btn-primary" type="button" onclick="addCamera()">+ Add Camera</button>
+            <div class="row" style="justify-content:space-between; margin-top:0;">
+                <h2 style="margin-bottom:0;">Active CCTV Feeds</h2>
+                <button class="btn" type="button" onclick="refreshCameras(true)">Refresh Feeds</button>
             </div>
-            <div class="status-msg" id="multiMsg"></div>
-            <div class="grid" id="cameraGrid"></div>
+            <div class="cam-grid" id="cameraGrid"></div>
         </section>
     </div>
 
     <script>
+        const PRESETS = {
+            android: { scheme: 'http', port: '8080', path: '/video' },
+            hikvision: { scheme: 'rtsp', port: '554', path: '/Streaming/Channels/101' },
+            dahua: { scheme: 'rtsp', port: '554', path: '/cam/realmonitor?channel=1&subtype=0' },
+            tapo: { scheme: 'rtsp', port: '554', path: '/stream1' },
+            reolink: { scheme: 'rtsp', port: '554', path: '/h264Preview_01_main' },
+            uniview: { scheme: 'rtsp', port: '554', path: '/media/video1' },
+        };
+
+        const presetSelect = document.getElementById('presetSelect');
+        const builderFields = document.getElementById('builderFields');
+        const camHost = document.getElementById('camHost');
+        const camPort = document.getElementById('camPort');
+        const camUser = document.getElementById('camUser');
+        const camPass = document.getElementById('camPass');
+        const camPath = document.getElementById('camPath');
+        const camUrl = document.getElementById('camUrl');
+        const camName = document.getElementById('camName');
+        const setupMsg = document.getElementById('setupMsg');
         const matchMode = document.getElementById('matchMode');
         const deepScanToggle = document.getElementById('deepScanToggle');
         const settingsMsg = document.getElementById('settingsMsg');
-        const ipMsg = document.getElementById('ipMsg');
-        const multiMsg = document.getElementById('multiMsg');
         const cameraGrid = document.getElementById('cameraGrid');
+        const serverlessNotice = document.getElementById('serverlessNotice');
+        const targetNotice = document.getElementById('targetNotice');
 
-        async function loadSettings() {
+        let renderedIds = '';
+
+        function setMsg(el, text, kind) {
+            el.textContent = text;
+            el.style.color = kind === 'error' ? '#f87171' : (kind === 'ok' ? '#4ade80' : '#94a3b8');
+        }
+
+        function applyPreset() {
+            const p = presetSelect.value;
+            if (p === 'custom') {
+                builderFields.classList.add('hidden');
+                return;
+            }
+            const cfg = PRESETS[p];
+            builderFields.classList.remove('hidden');
+            camPort.value = cfg.port;
+            camPath.value = cfg.path;
+            buildUrl();
+        }
+
+        function buildUrl() {
+            const p = presetSelect.value;
+            if (p === 'custom' || !PRESETS[p]) return;
+            const host = camHost.value.trim();
+            if (!host) {
+                camUrl.value = '';
+                return;
+            }
+            const cfg = PRESETS[p];
+            const port = camPort.value.trim();
+            const user = camUser.value;
+            const pass = camPass.value;
+            const path = camPath.value.startsWith('/') ? camPath.value : '/' + camPath.value;
+            let auth = '';
+            if (user || pass) {
+                auth = encodeURIComponent(user) + ':' + encodeURIComponent(pass) + '@';
+            }
+            camUrl.value = cfg.scheme + '://' + auth + host + (port ? ':' + port : '') + path;
+        }
+
+        async function loadStatus() {
             try {
                 const res = await fetch('/status');
                 const data = await res.json();
+                serverlessNotice.classList.toggle('hidden', !data.serverless);
+                targetNotice.classList.toggle('hidden', Boolean(data.reference_count && data.reference_count > 0));
                 if (data.mode) matchMode.value = data.mode;
                 if (typeof data.crowd_deep_scan === 'boolean') deepScanToggle.checked = data.crowd_deep_scan;
             } catch (e) {}
@@ -126,14 +278,58 @@
                     body: JSON.stringify({ mode: matchMode.value, crowd_deep_scan: deepScanToggle.checked })
                 });
                 const data = await res.json();
-                settingsMsg.textContent = data.error || ('Saved: ' + data.mode + ' (' + data.threshold + '), Deep Scan: ' + (data.crowd_deep_scan ? 'ON' : 'OFF'));
+                if (data.error) return setMsg(settingsMsg, data.error, 'error');
+                setMsg(settingsMsg, 'Saved: ' + data.mode + ' (' + data.threshold + '), Deep Scan: ' + (data.crowd_deep_scan ? 'ON' : 'OFF'), 'ok');
             } catch (e) {
-                settingsMsg.textContent = 'Failed to update settings.';
+                setMsg(settingsMsg, 'Failed to update settings.', 'error');
             }
         }
 
-        async function setIpCamera() {
-            const url = document.getElementById('ipInput').value.trim();
+        async function testCamera() {
+            const url = camUrl.value.trim();
+            if (!url) return setMsg(setupMsg, 'Enter a stream URL or fill in the preset fields.', 'error');
+            setMsg(setupMsg, 'Testing connection...', 'info');
+            try {
+                const res = await fetch('/test_camera', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ url })
+                });
+                const data = await res.json();
+                if (!res.ok || !data.ok) return setMsg(setupMsg, data.error || 'Connection failed.', 'error');
+                setMsg(setupMsg, 'Connected! ' + data.width + 'x' + data.height + ' in ' + data.connect_ms + ' ms (' + data.masked_url + ')', 'ok');
+            } catch (e) {
+                setMsg(setupMsg, 'Network error while testing camera.', 'error');
+            }
+        }
+
+        async function addCamera() {
+            const url = camUrl.value.trim();
+            const name = camName.value.trim() || undefined;
+            if (!url) return setMsg(setupMsg, 'Enter a stream URL first.', 'error');
+            setMsg(setupMsg, 'Adding CCTV stream...', 'info');
+            try {
+                const res = await fetch('/add_camera', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ url, name })
+                });
+                const data = await res.json();
+                if (!res.ok || data.error) return setMsg(setupMsg, data.error || 'Could not add camera.', 'error');
+                setMsg(setupMsg, data.message + ' (' + data.masked_url + ')', 'ok');
+                camName.value = '';
+                camPass.value = '';
+                camUrl.value = '';
+                refreshCameras(true);
+            } catch (e) {
+                setMsg(setupMsg, 'Network error while adding camera.', 'error');
+            }
+        }
+
+        async function setPrimaryFromForm() {
+            const url = camUrl.value.trim();
+            if (!url) return setMsg(setupMsg, 'Enter a stream URL to set as primary.', 'error');
+            setMsg(setupMsg, 'Switching primary camera...', 'info');
             try {
                 const res = await fetch('/set_ip_camera', {
                     method: 'POST',
@@ -141,83 +337,118 @@
                     body: JSON.stringify({ url })
                 });
                 const data = await res.json();
-                ipMsg.textContent = data.error || data.message;
-                ipMsg.style.color = data.error ? '#f87171' : '#4ade80';
+                if (!res.ok || data.error) return setMsg(setupMsg, data.error || 'Switch failed.', 'error');
+                setMsg(setupMsg, data.message + ' (' + data.masked_url + ')', 'ok');
             } catch (e) {
-                ipMsg.textContent = 'Error connecting to camera.';
+                setMsg(setupMsg, 'Error switching primary camera.', 'error');
             }
         }
 
-        async function addCamera() {
-            const name = document.getElementById('multiName').value.trim() || undefined;
-            const url = document.getElementById('multiUrl').value.trim();
-            if (!url) {
-                multiMsg.textContent = 'Enter a camera URL.';
-                return;
-            }
-            multiMsg.textContent = 'Connecting...';
+        async function revertPrimaryWebcam() {
             try {
-                const res = await fetch('/add_camera', {
+                const res = await fetch('/set_ip_camera', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ name, url })
+                    body: JSON.stringify({ url: '' })
                 });
                 const data = await res.json();
-                multiMsg.textContent = data.error || data.message;
-                multiMsg.style.color = data.error ? '#f87171' : '#4ade80';
-                if (!data.error) {
-                    document.getElementById('multiName').value = '';
-                    document.getElementById('multiUrl').value = '';
-                    refreshCameras();
-                }
+                setMsg(setupMsg, data.message || 'Switched to local USB webcam.', 'ok');
             } catch (e) {
-                multiMsg.textContent = 'Error adding camera.';
+                setMsg(setupMsg, 'Failed to switch to local webcam.', 'error');
             }
         }
 
         async function removeCamera(camId) {
-            if (!confirm('Remove this camera?')) return;
+            if (!confirm('Disconnect and remove this CCTV camera?')) return;
             await fetch('/remove_camera/' + encodeURIComponent(camId), { method: 'POST' });
-            refreshCameras();
+            refreshCameras(true);
         }
 
-        async function refreshCameras() {
+        async function refreshCameras(forceRebuild = false) {
             try {
                 const res = await fetch('/list_cameras');
                 const data = await res.json();
-                cameraGrid.replaceChildren();
                 const cams = data.cameras || [];
-                if (!cams.length) {
-                    const empty = document.createElement('div');
-                    empty.className = 'status-msg';
-                    empty.textContent = 'No additional cameras connected.';
-                    cameraGrid.appendChild(empty);
-                    return;
+                const key = cams.map(c => c.id).join(',');
+
+                if (forceRebuild || key !== renderedIds) {
+                    renderedIds = key;
+                    cameraGrid.replaceChildren();
+                    if (!cams.length) {
+                        const empty = document.createElement('div');
+                        empty.className = 'status-msg';
+                        empty.textContent = 'No CCTV streams connected yet. Add an RTSP or HTTP camera above.';
+                        cameraGrid.appendChild(empty);
+                        return;
+                    }
+                    cams.forEach(cam => {
+                        const card = document.createElement('div');
+                        card.className = 'cam-card';
+                        card.dataset.camId = cam.id;
+
+                        const header = document.createElement('div');
+                        header.className = 'cam-header';
+                        const title = document.createElement('span');
+                        title.className = 'cam-title';
+                        title.textContent = cam.name;
+                        const badge = document.createElement('span');
+                        badge.className = 'badge ' + (cam.matched ? 'matched' : cam.status);
+                        badge.dataset.role = 'badge';
+                        badge.textContent = cam.matched ? 'MATCH FOUND' : cam.status;
+                        header.append(title, badge);
+
+                        const img = document.createElement('img');
+                        img.src = '/video_feed/' + encodeURIComponent(cam.id) + '?t=' + Date.now();
+                        img.alt = cam.name;
+
+                        const meta = document.createElement('div');
+                        meta.className = 'cam-meta';
+                        meta.dataset.role = 'meta';
+                        const urlSpan = document.createElement('span');
+                        urlSpan.textContent = cam.masked_url;
+                        const perfSpan = document.createElement('span');
+                        perfSpan.dataset.role = 'perf';
+                        perfSpan.textContent = (cam.fps || 0).toFixed(1) + ' FPS · ' + Math.round(cam.latency_ms || 0) + ' ms · Faces: ' + (cam.detected_faces || 0);
+                        meta.append(urlSpan, perfSpan);
+
+                        const actions = document.createElement('div');
+                        actions.className = 'cam-actions';
+                        const rmBtn = document.createElement('button');
+                        rmBtn.className = 'btn btn-danger';
+                        rmBtn.type = 'button';
+                        rmBtn.textContent = 'Disconnect';
+                        rmBtn.onclick = () => removeCamera(cam.id);
+                        actions.appendChild(rmBtn);
+
+                        card.append(header, img, meta, actions);
+                        cameraGrid.appendChild(card);
+                    });
+                } else {
+                    // Update telemetry badges in-place without reloading MJPEG streams.
+                    cams.forEach(cam => {
+                        const card = cameraGrid.querySelector('[data-cam-id="' + cam.id + '"]');
+                        if (!card) return;
+                        const badge = card.querySelector('[data-role="badge"]');
+                        const perf = card.querySelector('[data-role="perf"]');
+                        if (badge) {
+                            badge.className = 'badge ' + (cam.matched ? 'matched' : cam.status);
+                            badge.textContent = cam.matched ? 'MATCH FOUND' : cam.status;
+                        }
+                        if (perf) {
+                            const errSuffix = cam.last_error ? ' · ' + cam.last_error : '';
+                            perf.textContent = (cam.fps || 0).toFixed(1) + ' FPS · ' + Math.round(cam.latency_ms || 0) + ' ms · Faces: ' + (cam.detected_faces || 0) + errSuffix;
+                        }
+                    });
                 }
-                cams.forEach(cam => {
-                    const card = document.createElement('div');
-                    card.className = 'cam-card';
-                    const header = document.createElement('div');
-                    header.className = 'cam-header';
-                    const nameSpan = document.createElement('span');
-                    nameSpan.textContent = cam.name;
-                    const btn = document.createElement('button');
-                    btn.className = 'btn';
-                    btn.type = 'button';
-                    btn.textContent = 'Remove';
-                    btn.onclick = () => removeCamera(cam.id);
-                    header.append(nameSpan, btn);
-                    const img = document.createElement('img');
-                    img.src = '/video_feed/' + encodeURIComponent(cam.id) + '?t=' + Date.now();
-                    img.alt = cam.name;
-                    card.append(header, img);
-                    cameraGrid.appendChild(card);
-                });
             } catch (e) {}
         }
 
-        loadSettings();
-        refreshCameras();
+        loadStatus();
+        refreshCameras(true);
+        setInterval(() => {
+            refreshCameras(false);
+            loadStatus();
+        }, 2000);
     </script>
 </body>
 
