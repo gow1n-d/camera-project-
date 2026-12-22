@@ -292,6 +292,7 @@
         let frameIndex = 0;
         let consecutiveMatches = 0;
         let frameErrorCount = 0;
+        let clearBoxTimer = null;
         let smoothFps = 0;
         let lastFrameSentAt = 0;
         let serverPollTimer = null;
@@ -401,8 +402,18 @@
             evidenceDownload.classList.remove('hidden');
         }
 
+        function clearOverlay() {
+            if (clearBoxTimer) {
+                clearTimeout(clearBoxTimer);
+                clearBoxTimer = null;
+            }
+            const ctx = overlayCanvas.getContext('2d');
+            if (ctx) ctx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
+        }
+
         function stopBrowserCamera() {
             loopRunning = false;
+            clearOverlay();
             if (mediaStream) {
                 mediaStream.getTracks().forEach(t => t.stop());
                 mediaStream = null;
@@ -411,8 +422,6 @@
             cameraVideo.classList.add('hidden');
             overlayCanvas.classList.add('hidden');
             flipCamBtn.classList.add('hidden');
-            const ctx = overlayCanvas.getContext('2d');
-            if (ctx) ctx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
         }
 
         function stopServerStream() {
@@ -584,6 +593,9 @@
                 if (data.evidence) {
                     evidenceSaved = true;
                     loopRunning = false;
+                    // Briefly show the matched box, then clear so it never stays frozen over live video.
+                    clearBoxTimer = setTimeout(clearOverlay, 800);
+                    liveTitle.textContent = 'Live Recognition Feed · Match Captured (Evidence Saved)';
                     statusPill.textContent = 'Match Found';
                     statusPill.className = 'pill matched';
                     renderEvidence(data.evidence);
@@ -599,11 +611,13 @@
                     ? 'Request timed out (15s)'
                     : ((e && e.message) || 'Network error');
                 if (e && e.fatal) {
+                    clearOverlay();
                     showCamNotice('Recognition stopped (' + reason + '). Upload a new photo or click Reset.');
                     loopRunning = false;
                     return;
                 }
                 if (frameErrorCount >= 2) {
+                    clearOverlay();
                     showCamNotice('Frame recognition error (' + reason + ') — retrying...');
                 }
                 const backoffMs = Math.min(4000, 500 * Math.pow(2, Math.min(3, frameErrorCount - 1)));
