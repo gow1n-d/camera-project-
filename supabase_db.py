@@ -55,7 +55,7 @@ class SupabaseStore:
             headers.update(extra)
         return headers
 
-    def _request(self, method, path, data=None, headers=None, timeout=12):
+    def _request(self, method, path, data=None, headers=None, timeout=6):
         req = urllib.request.Request(
             self.url + path,
             data=data,
@@ -171,7 +171,7 @@ class SupabaseStore:
                 f"/storage/v1/object/{self.bucket}/{safe_path}",
                 data=content,
                 headers={"Content-Type": ctype, "x-upsert": "true"},
-                timeout=20,
+                timeout=8,
             )
             return remote_path.lstrip("/")
         except urllib.error.HTTPError as e:

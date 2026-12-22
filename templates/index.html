@@ -291,6 +291,7 @@
         let evidenceSaved = false;
         let frameIndex = 0;
         let consecutiveMatches = 0;
+        let frameErrorCount = 0;
         let smoothFps = 0;
         let lastFrameSentAt = 0;
         let serverPollTimer = null;
@@ -511,14 +512,15 @@
 
             const vw = cameraVideo.videoWidth;
             const vh = cameraVideo.videoHeight;
-            const targetW = Math.min(1280, vw);
+            // Use <=960px JPEG q0.78 for fast, reliable browser-to-serverless uploads (~45-80 KB).
+            const targetW = Math.min(isServerless ? 800 : 960, vw);
             const targetH = Math.round(vh * (targetW / vw));
             captureCanvas.width = targetW;
             captureCanvas.height = targetH;
             const cctx = captureCanvas.getContext('2d');
             cctx.drawImage(cameraVideo, 0, 0, targetW, targetH);
 
-            const blob = await new Promise(resolve => captureCanvas.toBlob(resolve, 'image/jpeg', 0.85));
+            const blob = await new Promise(resolve => captureCanvas.toBlob(resolve, 'image/jpeg', 0.78));
             if (!blob || !loopRunning || evidenceSaved) return;
 
             frameIndex += 1;
@@ -537,11 +539,35 @@
             if (refImageNames.length) fd.append('reference_images', JSON.stringify(refImageNames));
             if (refEmbeddings.length) fd.append('reference_embeddings', JSON.stringify(refEmbeddings));
 
+            const controller = new AbortController();
+            const timeoutId = setTimeout(() => controller.abort(), 15000);
+
             try {
-                const res = await fetch('/recognize_frame', { method: 'POST', body: fd });
-                if (!res.ok) throw new Error('HTTP ' + res.status);
-                const data = await res.json();
+                const res = await fetch('/recognize_frame', { method: 'POST', body: fd, signal: controller.signal });
+                clearTimeout(timeoutId);
+                let data = null;
+                try {
+                    data = await res.json();
+                } catch (_) {
+                    data = null;
+                }
+                if (!res.ok) {
+                    const detail = (data && data.error) ? (': ' + data.error) : '';
+                    const err = new Error('HTTP ' + res.status + detail);
+                    err.fatal = (res.status === 400 || res.status === 404);
+                    throw err;
+                }
+                if (!data) throw new Error('Invalid server response');
                 if (!loopRunning) return;
+
+                // Clear any previous transient error banner on success.
+                if (frameErrorCount > 0) {
+                    frameErrorCount = 0;
+                    showCamNotice('');
+                }
+                if (data.warning) {
+                    showCamNotice(data.warning);
+                }
 
                 consecutiveMatches = data.consecutive_matches || 0;
                 drawDetections(data.faces, data.frame_width, data.frame_height);
@@ -567,13 +593,27 @@
                 statusPill.textContent = 'Scanning · ' + (data.detected_faces || 0) + ' face(s)';
                 statusPill.className = 'pill scanning';
             } catch (e) {
-                showCamNotice('Frame recognition error — retrying...');
-                setTimeout(processNextBrowserFrame, 400);
+                clearTimeout(timeoutId);
+                frameErrorCount += 1;
+                const reason = (e && e.name === 'AbortError')
+                    ? 'Request timed out (15s)'
+                    : ((e && e.message) || 'Network error');
+                if (e && e.fatal) {
+                    showCamNotice('Recognition stopped (' + reason + '). Upload a new photo or click Reset.');
+                    loopRunning = false;
+                    return;
+                }
+                if (frameErrorCount >= 2) {
+                    showCamNotice('Frame recognition error (' + reason + ') — retrying...');
+                }
+                const backoffMs = Math.min(4000, 500 * Math.pow(2, Math.min(3, frameErrorCount - 1)));
+                setTimeout(processNextBrowserFrame, backoffMs);
                 return;
             }
 
             if (loopRunning && !evidenceSaved) {
-                setTimeout(processNextBrowserFrame, 20);
+                // Gentle pacing on Vercel serverless avoids concurrency/timeout errors.
+                setTimeout(processNextBrowserFrame, isServerless ? 250 : 30);
             }
         }
 
@@ -666,6 +706,7 @@
             uploadedStoragePath = null;
             lastServerEvidence = null;
             consecutiveMatches = 0;
+            frameErrorCount = 0;
             frameIndex = 0;
             smoothFps = 0;
             stopBrowserCamera();

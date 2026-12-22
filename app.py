@@ -644,7 +644,7 @@ def upload():
         'message': f'Registered {len(saved_names)} target photo(s) ({len(new_embeddings)} angle/lighting variants). Camera started.',
         'filename': saved_names[0],
         'reference_images': saved_names,
-        'reference_embeddings': [np.asarray(e, dtype=np.float32).tolist() for e in new_embeddings],
+        'reference_embeddings': [np.round(np.asarray(e, dtype=np.float64), 5).tolist() for e in new_embeddings],
         'uploaded_storage_path': storage_paths.get(saved_names[0]),
         'session_id': session_id,
         'record_id': record_id,
@@ -695,7 +695,7 @@ def add_reference():
         'status': 'ok',
         'message': f'Added {len(saved_names)} photo(s). Total target photos: {len(camera_state["reference_images"])}.',
         'reference_images': camera_state['reference_images'],
-        'added_embeddings': [np.asarray(e, dtype=np.float32).tolist() for e in new_embeddings],
+        'added_embeddings': [np.round(np.asarray(e, dtype=np.float64), 5).tolist() for e in new_embeddings],
         'skipped': skipped
     })
 
@@ -711,7 +711,10 @@ def _parse_reference_embeddings(raw_json):
         return None
     bank = []
     for vec in parsed[:64]:
-        arr = np.asarray(vec, dtype=np.float32)
+        try:
+            arr = np.asarray(vec, dtype=np.float32)
+        except (TypeError, ValueError):
+            continue
         if arr.ndim == 1:
             arr = arr.reshape(1, -1)
         if arr.shape != (1, 128) or not np.all(np.isfinite(arr)):
@@ -723,154 +726,174 @@ def _parse_reference_embeddings(raw_json):
 def recognize_frame():
     """Stateless single-frame recognition for browser webcam (works on Vercel HTTPS and locally)."""
     t0 = time.perf_counter()
-    if 'frame' not in request.files:
-        return jsonify({'error': 'No frame provided'}), 400
-    raw_bytes = request.files['frame'].read()
-    if not raw_bytes:
-        return jsonify({'error': 'Empty frame'}), 400
-
-    np_buf = np.frombuffer(raw_bytes, dtype=np.uint8)
-    frame = cv2.imdecode(np_buf, cv2.IMREAD_COLOR)
-    if frame is None:
-        return jsonify({'error': 'Invalid frame image'}), 400
-
-    raw_frame = frame.copy()
-    h, w = frame.shape[:2]
-
-    ref_bank = _parse_reference_embeddings(request.form.get('reference_embeddings'))
-    if not ref_bank:
-        ref_bank = camera_state['reference_embeddings']
-
-    mode = str(request.form.get('mode') or camera_state['mode'])
-    if mode not in MATCH_MODES:
-        mode = camera_state['mode']
-    threshold = MATCH_MODES[mode]
-    deep_scan_raw = request.form.get('deep_scan')
-    deep_scan = camera_state['crowd_deep_scan'] if deep_scan_raw is None else (str(deep_scan_raw).lower() in ('1', 'true', 'yes'))
-    evidence_saved = str(request.form.get('evidence_saved', 'false')).lower() in ('1', 'true', 'yes')
-    camera_name = (request.form.get('camera_name') or 'Browser Camera').strip()[:48] or 'Browser Camera'
     try:
-        frame_index = int(request.form.get('frame_index', '1'))
-    except ValueError:
-        frame_index = 1
-    try:
-        consecutive_in = max(0, int(request.form.get('consecutive_matches', '0')))
-    except ValueError:
-        consecutive_in = 0
+        if 'frame' not in request.files:
+            return jsonify({'error': 'No frame provided'}), 400
+        raw_bytes = request.files['frame'].read()
+        if not raw_bytes:
+            return jsonify({'error': 'Empty frame'}), 400
 
-    faces_out = []
-    best_match_score = None
-    best_match_box = None
-    found_match = False
+        np_buf = np.frombuffer(raw_bytes, dtype=np.uint8)
+        frame = cv2.imdecode(np_buf, cv2.IMREAD_COLOR)
+        if frame is None:
+            return jsonify({'error': 'Invalid frame image'}), 400
+        if frame.ndim == 2:
+            frame = cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR)
 
-    if face_rec:
-        slot = frame_index % 18
-        run_deep = deep_scan and not evidence_saved
-        detections = face_rec.detect_crowd_faces(
-            frame,
-            deep_scan=deep_scan,
-            include_full_res=run_deep and (slot in (3, 9, 15)),
-            include_tiles=run_deep and (slot == 6),
-            include_rotation=run_deep and (slot == 12),
-        )
-        for det in detections:
-            x, y, bw, bh = det['box']
-            if ref_bank:
-                is_match, score = face_rec.match_against_bank(det['embeddings'], ref_bank, threshold)
-                if is_match:
-                    found_match = True
-                    if best_match_score is None or score > best_match_score:
-                        best_match_score = float(score)
-                        best_match_box = (x, y, bw, bh)
-                faces_out.append({
-                    'box': [int(x), int(y), int(bw), int(bh)],
-                    'score': round(float(score), 3),
-                    'is_match': bool(is_match),
-                })
-            else:
-                faces_out.append({
-                    'box': [int(x), int(y), int(bw), int(bh)],
-                    'score': 0.0,
-                    'is_match': False,
-                })
+        raw_frame = frame.copy()
+        h, w = frame.shape[:2]
 
-    consecutive_out = consecutive_in + 1 if (found_match and best_match_score is not None) else 0
-    confirmed = bool(
-        found_match and best_match_score is not None and (
-            consecutive_out >= CONFIRM_FRAMES_REQUIRED or best_match_score >= threshold + 0.10
-        )
-    )
+        ref_bank = _parse_reference_embeddings(request.form.get('reference_embeddings'))
+        if not ref_bank:
+            ref_bank = camera_state['reference_embeddings']
 
-    evidence_payload = None
-    if confirmed and not evidence_saved and best_match_score is not None:
-        ref_imgs_raw = request.form.get('reference_images')
-        ref_imgs = []
-        if ref_imgs_raw:
-            try:
-                parsed_imgs = json.loads(ref_imgs_raw)
-                if isinstance(parsed_imgs, list):
-                    ref_imgs = [str(x) for x in parsed_imgs[:20]]
-            except ValueError:
-                pass
-        ctx = {
-            'session_id': request.form.get('session_id') or camera_state['session_id'],
-            'record_id': request.form.get('record_id') or camera_state['record_id'],
-            'uploaded_filename': request.form.get('uploaded_filename') or camera_state['uploaded_image'],
-            'uploaded_storage_path': request.form.get('uploaded_storage_path') or None,
-            'reference_images': ref_imgs or list(camera_state['reference_images']),
-            'mode': mode,
-        }
-        saved = save_evidence_image(
-            raw_frame,
-            camera_name,
-            best_match_score,
-            best_match_box,
-            len(faces_out),
-            sync_now=IS_VERCEL,
-            override_context=ctx,
-            allow_stateless=True,
-        )
-        if isinstance(saved, dict):
-            ev_url = f"/detected_images/{saved['filename']}"
-            ev_data_url = None
+        mode = str(request.form.get('mode') or camera_state['mode'])
+        if mode not in MATCH_MODES:
+            mode = camera_state['mode']
+        threshold = MATCH_MODES[mode]
+        deep_scan_raw = request.form.get('deep_scan')
+        deep_scan = camera_state['crowd_deep_scan'] if deep_scan_raw is None else (str(deep_scan_raw).lower() in ('1', 'true', 'yes'))
+        evidence_saved = str(request.form.get('evidence_saved', 'false')).lower() in ('1', 'true', 'yes')
+        camera_name = (request.form.get('camera_name') or 'Browser Camera').strip()[:48] or 'Browser Camera'
+        try:
+            frame_index = int(request.form.get('frame_index', '1'))
+        except ValueError:
+            frame_index = 1
+        try:
+            consecutive_in = max(0, int(request.form.get('consecutive_matches', '0')))
+        except ValueError:
+            consecutive_in = 0
+
+        faces_out = []
+        best_match_score = None
+        best_match_box = None
+        found_match = False
+        warning_msg = None
+
+        if face_rec:
+            run_deep = deep_scan and not evidence_saved
             if IS_VERCEL:
-                ev_data_url = 'data:image/jpeg;base64,' + base64.b64encode(saved['jpeg_bytes']).decode('ascii')
-                if saved.get('storage_path'):
-                    signed = supabase_store.get_signed_urls([saved['storage_path']])
-                    if signed.get(saved['storage_path']):
-                        ev_url = signed[saved['storage_path']]
+                # Space out heavier deep passes on serverless CPU to prevent timeouts.
+                slot = frame_index % 30
+                inc_full = run_deep and (slot == 10)
+                inc_tiles = run_deep and (slot == 20)
+                inc_rot = run_deep and (slot == 0 and frame_index >= 30)
+            else:
+                slot = frame_index % 18
+                inc_full = run_deep and (slot in (3, 9, 15))
+                inc_tiles = run_deep and (slot == 6)
+                inc_rot = run_deep and (slot == 12)
+            detections = face_rec.detect_crowd_faces(
+                frame,
+                deep_scan=deep_scan,
+                include_full_res=inc_full,
+                include_tiles=inc_tiles,
+                include_rotation=inc_rot,
+            )
+            for det in detections:
+                x, y, bw, bh = det['box']
+                if ref_bank:
+                    is_match, score = face_rec.match_against_bank(det['embeddings'], ref_bank, threshold)
+                    if is_match:
+                        found_match = True
+                        if best_match_score is None or score > best_match_score:
+                            best_match_score = float(score)
+                            best_match_box = (x, y, bw, bh)
+                    faces_out.append({
+                        'box': [int(x), int(y), int(bw), int(bh)],
+                        'score': round(float(score), 3),
+                        'is_match': bool(is_match),
+                    })
                 else:
-                    ev_url = ev_data_url
-            evidence_payload = {
-                'evidence_image': saved['filename'],
-                'evidence_url': ev_url,
-                'evidence_data_url': ev_data_url,
-                'evidence_camera': saved['camera'],
-                'evidence_date': saved['date'],
-                'evidence_time': saved['time'],
-                'evidence_score': saved['score'],
-                'face_count': saved['face_count'],
+                    faces_out.append({
+                        'box': [int(x), int(y), int(bw), int(bh)],
+                        'score': 0.0,
+                        'is_match': False,
+                    })
+        else:
+            warning_msg = 'Face recognition model is unavailable on server.'
+
+        consecutive_out = consecutive_in + 1 if (found_match and best_match_score is not None) else 0
+        confirmed = bool(
+            found_match and best_match_score is not None and (
+                consecutive_out >= CONFIRM_FRAMES_REQUIRED or best_match_score >= threshold + 0.10
+            )
+        )
+
+        evidence_payload = None
+        if confirmed and not evidence_saved and best_match_score is not None:
+            ref_imgs_raw = request.form.get('reference_images')
+            ref_imgs = []
+            if ref_imgs_raw:
+                try:
+                    parsed_imgs = json.loads(ref_imgs_raw)
+                    if isinstance(parsed_imgs, list):
+                        ref_imgs = [str(x) for x in parsed_imgs[:20]]
+                except ValueError:
+                    pass
+            ctx = {
+                'session_id': request.form.get('session_id') or camera_state['session_id'],
+                'record_id': request.form.get('record_id') or camera_state['record_id'],
+                'uploaded_filename': request.form.get('uploaded_filename') or camera_state['uploaded_image'],
+                'uploaded_storage_path': request.form.get('uploaded_storage_path') or None,
+                'reference_images': ref_imgs or list(camera_state['reference_images']),
+                'mode': mode,
             }
+            saved = save_evidence_image(
+                raw_frame,
+                camera_name,
+                best_match_score,
+                best_match_box,
+                len(faces_out),
+                sync_now=IS_VERCEL,
+                override_context=ctx,
+                allow_stateless=True,
+            )
+            if isinstance(saved, dict):
+                ev_url = f"/detected_images/{saved['filename']}"
+                ev_data_url = None
+                if IS_VERCEL:
+                    ev_data_url = 'data:image/jpeg;base64,' + base64.b64encode(saved['jpeg_bytes']).decode('ascii')
+                    if saved.get('storage_path'):
+                        signed = supabase_store.get_signed_urls([saved['storage_path']])
+                        if signed.get(saved['storage_path']):
+                            ev_url = signed[saved['storage_path']]
+                    else:
+                        ev_url = ev_data_url
+                evidence_payload = {
+                    'evidence_image': saved['filename'],
+                    'evidence_url': ev_url,
+                    'evidence_data_url': ev_data_url,
+                    'evidence_camera': saved['camera'],
+                    'evidence_date': saved['date'],
+                    'evidence_time': saved['time'],
+                    'evidence_score': saved['score'],
+                    'face_count': saved['face_count'],
+                }
 
-    camera_state['detected_faces'] = len(faces_out)
-    camera_state['image_found'] = confirmed
-    if best_match_score is not None:
-        camera_state['match_score'] = best_match_score
-    latency_ms = round((time.perf_counter() - t0) * 1000.0, 1)
-    camera_state['latency_ms'] = latency_ms
+        camera_state['detected_faces'] = len(faces_out)
+        camera_state['image_found'] = confirmed
+        if best_match_score is not None:
+            camera_state['match_score'] = best_match_score
+        latency_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+        camera_state['latency_ms'] = latency_ms
 
-    return jsonify({
-        'faces': faces_out,
-        'detected_faces': len(faces_out),
-        'matched': found_match,
-        'confirmed': confirmed,
-        'best_score': round(float(best_match_score), 3) if best_match_score is not None else 0.0,
-        'consecutive_matches': consecutive_out,
-        'frame_width': w,
-        'frame_height': h,
-        'latency_ms': latency_ms,
-        'evidence': evidence_payload,
-    })
+        return jsonify({
+            'faces': faces_out,
+            'detected_faces': len(faces_out),
+            'matched': found_match,
+            'confirmed': confirmed,
+            'best_score': round(float(best_match_score), 3) if best_match_score is not None else 0.0,
+            'consecutive_matches': consecutive_out,
+            'frame_width': w,
+            'frame_height': h,
+            'latency_ms': latency_ms,
+            'warning': warning_msg,
+            'evidence': evidence_payload,
+        })
+    except Exception as e:
+        print(f"[RECOGNIZE_FRAME ERROR] {type(e).__name__}: {e}")
+        return jsonify({'error': f'{type(e).__name__}: {str(e)[:180]}'}), 500
 
 @app.route('/set_settings', methods=['POST'])
 def set_settings():
