@@ -541,21 +541,31 @@
             overlayCanvas.height = fh;
             const ctx = overlayCanvas.getContext('2d');
             ctx.clearRect(0, 0, fw, fh);
-            ctx.lineWidth = Math.max(2, Math.round(fw / 320));
+            const baseWidth = Math.max(2, Math.round(fw / 320));
             ctx.font = 'bold ' + Math.max(14, Math.round(fw / 48)) + 'px Inter, sans-serif';
             (faces || []).forEach(face => {
                 const [x, y, bw, bh] = face.box;
-                const color = face.is_match ? '#22c55e' : '#ef4444';
-                const label = face.is_match ? 'MATCH (' + face.score.toFixed(2) + ')' : face.score.toFixed(2);
+                const predicted = Boolean(face.predicted);
+                const pid = face.person_id ? (face.person_id + ' ') : '';
+                const color = face.is_match ? '#22c55e' : '#38bdf8';
+                const label = face.is_match
+                    ? pid + (predicted ? 'MATCH (held)' : 'MATCH (' + face.score.toFixed(2) + ')')
+                    : (predicted ? (pid + '(held)').trim() : (face.score > 0 ? pid + '(' + face.score.toFixed(2) + ')' : pid.trim() || 'Face'));
+                ctx.save();
+                ctx.globalAlpha = predicted ? 0.72 : 1.0;
+                ctx.lineWidth = predicted ? Math.max(1.5, baseWidth * 0.8) : baseWidth;
+                ctx.setLineDash(predicted ? [8, 5] : []);
                 ctx.strokeStyle = color;
                 ctx.strokeRect(x, y, bw, bh);
+                ctx.setLineDash([]);
                 ctx.fillStyle = color;
                 ctx.fillText(label, x, Math.max(18, y - 6));
+                ctx.restore();
             });
         }
 
         async function processNextBrowserFrame() {
-            if (!loopRunning || !sessionActive || cameraMode !== 'browser' || evidenceSaved) return;
+            if (!loopRunning || !sessionActive || cameraMode !== 'browser') return;
             if (cameraVideo.readyState < 2 || !cameraVideo.videoWidth) {
                 setTimeout(processNextBrowserFrame, 80);
                 return;
@@ -572,7 +582,7 @@
             cctx.drawImage(cameraVideo, 0, 0, targetW, targetH);
 
             const blob = await new Promise(resolve => captureCanvas.toBlob(resolve, 'image/jpeg', 0.78));
-            if (!blob || !loopRunning || evidenceSaved) return;
+            if (!blob || !loopRunning) return;
 
             frameIndex += 1;
             const fd = new FormData();
@@ -582,6 +592,7 @@
             fd.append('frame_index', String(frameIndex));
             fd.append('consecutive_matches', String(consecutiveMatches));
             fd.append('evidence_saved', String(evidenceSaved));
+            fd.append('camera_id', facingMode === 'environment' ? 'browser_rear' : 'browser_front');
             fd.append('camera_name', facingMode === 'environment' ? 'Browser Rear Camera' : 'Browser Front Camera');
             fd.append('camera_location', facingMode === 'environment' ? 'Browser Device (Rear)' : 'Browser Device (Front)');
             if (sessionId) fd.append('session_id', sessionId);
@@ -630,23 +641,20 @@
                 const instFps = 1000 / cycleMs;
                 smoothFps = smoothFps ? (0.75 * smoothFps + 0.25 * instFps) : instFps;
 
-                liveTitle.textContent = 'Live Recognition Feed · ' + smoothFps.toFixed(1) + ' FPS (' +
-                    Math.round(data.latency_ms || 0) + ' ms) · Faces: ' + (data.detected_faces || 0);
-
-                if (data.evidence) {
+                if (data.evidence && !evidenceSaved) {
                     evidenceSaved = true;
-                    loopRunning = false;
-                    // Briefly show the matched box, then clear so it never stays frozen over live video.
-                    clearBoxTimer = setTimeout(clearOverlay, 800);
-                    liveTitle.textContent = 'Live Recognition Feed · Match Captured (Evidence Saved)';
                     statusPill.textContent = 'Match Found';
                     statusPill.className = 'pill matched';
                     renderEvidence(data.evidence);
                     loadRecords();
-                    return;
+                } else if (!evidenceSaved) {
+                    statusPill.textContent = 'Scanning · ' + (data.detected_faces || 0) + ' face(s)';
+                    statusPill.className = 'pill scanning';
                 }
-                statusPill.textContent = 'Scanning · ' + (data.detected_faces || 0) + ' face(s)';
-                statusPill.className = 'pill scanning';
+
+                const matchSuffix = evidenceSaved ? ' · Match Captured (Tracking Live)' : '';
+                liveTitle.textContent = 'Live Recognition Feed · ' + smoothFps.toFixed(1) + ' FPS (' +
+                    Math.round(data.latency_ms || 0) + ' ms) · Tracked: ' + (data.detected_faces || 0) + matchSuffix;
             } catch (e) {
                 clearTimeout(timeoutId);
                 frameErrorCount += 1;
@@ -668,9 +676,10 @@
                 return;
             }
 
-            if (loopRunning && !evidenceSaved) {
-                // Gentle pacing on Vercel serverless avoids concurrency/timeout errors.
-                setTimeout(processNextBrowserFrame, isServerless ? 250 : 30);
+            if (loopRunning) {
+                // Keep tracking live after evidence capture (evidenceSaved prevents duplicate saves);
+                // gentle pacing on Vercel serverless avoids concurrency/timeout errors.
+                setTimeout(processNextBrowserFrame, isServerless ? (evidenceSaved ? 350 : 250) : 30);
             }
         }
 
@@ -684,7 +693,7 @@
             } else {
                 liveFeedBox.classList.remove('hidden');
                 toggleFeedBtn.textContent = 'Hide Feed';
-                if (cameraMode === 'browser' && sessionActive && !evidenceSaved) startBrowserCamera();
+                if (cameraMode === 'browser' && sessionActive) startBrowserCamera();
                 else if (cameraMode === 'server') serverVideoFeed.src = '/video_feed?' + Date.now();
             }
         }

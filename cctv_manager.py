@@ -261,6 +261,7 @@ class CCTVManager:
                 "latency_ms": 0.0,
                 "detected_faces": 0,
                 "matched": False,
+                "person_ids": [],
             }
         print(f"[CCTV] Added {cam_name} @ {cam_location} ({cam_id}, {w}x{h})")
         return {
@@ -285,7 +286,7 @@ class CCTVManager:
         with self._lock:
             return self._cameras.get(cam_id)
 
-    def update_metrics(self, cam_id, fps=None, latency_ms=None, detected_faces=None, matched=None):
+    def update_metrics(self, cam_id, fps=None, latency_ms=None, detected_faces=None, matched=None, person_ids=None):
         with self._lock:
             entry = self._cameras.get(cam_id)
             if not entry:
@@ -298,6 +299,8 @@ class CCTVManager:
                 entry["detected_faces"] = int(detected_faces)
             if matched is not None:
                 entry["matched"] = bool(matched)
+            if person_ids is not None:
+                entry["person_ids"] = list(person_ids)
 
     def list_cameras(self):
         with self._lock:
@@ -320,6 +323,7 @@ class CCTVManager:
                 "latency_ms": e["latency_ms"],
                 "detected_faces": e["detected_faces"],
                 "matched": e["matched"],
+                "person_ids": list(e.get("person_ids", [])),
             })
         return result
 

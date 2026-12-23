@@ -11,6 +11,7 @@ import datetime
 import numpy as np
 
 from supabase_db import SupabaseStore
+from person_tracker import PersonTracker
 from cctv_manager import (
     CCTVManager,
     CameraGrabber,
@@ -42,6 +43,7 @@ evidence_lock = threading.Lock()
 camera_lock = threading.Lock()
 supabase_store = SupabaseStore()
 cctv_manager = CCTVManager()
+global_tracker = PersonTracker(persist_seconds=1.2, reid_interval_frames=4)
 _sb_status_cache = {'ts': 0.0, 'data': None}
 _sb_status_lock = threading.Lock()
 
@@ -112,6 +114,100 @@ STREAM_MAX_WIDTH = 960
 STREAM_JPEG_QUALITY = 75
 
 camera_grabber = None
+
+def _process_tracked_frame(
+    camera_id,
+    frame,
+    ref_bank,
+    threshold,
+    deep_scan,
+    frame_index,
+    include_full_res=False,
+    include_tiles=False,
+    include_rotation=False,
+):
+    """Single shared detect -> selective SFace -> global cross-camera track pipeline.
+
+    Used identically by primary webcam, all RTSP/HTTP CCTV streams, and /recognize_frame
+    so there is zero duplicate tracking logic and Person IDs stay consistent everywhere.
+    Returns (tracked_list, best_match_score, best_match_box, live_face_count).
+    """
+    kept = face_rec.detect_face_candidates(
+        frame,
+        deep_scan=deep_scan,
+        include_full_res=include_full_res,
+        include_tiles=include_tiles,
+        include_rotation=include_rotation,
+    )
+    boxes = [item[0] for item in kept]
+    need_emb_indices, _ = global_tracker.select_embedding_indices(
+        camera_id,
+        boxes,
+        frame_index,
+        has_target_bank=bool(ref_bank),
+    )
+    emb_map = (
+        face_rec.extract_candidate_embeddings(kept, indices=need_emb_indices, deep_scan=deep_scan)
+        if need_emb_indices
+        else {}
+    )
+    tracked = global_tracker.update(
+        camera_id,
+        boxes,
+        emb_map,
+        frame.shape[:2],
+        frame_index,
+        target_embeddings=ref_bank,
+        target_threshold=threshold,
+    )
+    best_match_score = None
+    best_match_box = None
+    live_face_count = 0
+    for tr in tracked:
+        if tr['predicted']:
+            continue
+        live_face_count += 1
+        if tr['is_match']:
+            score = float(tr['score'])
+            if best_match_score is None or score > best_match_score:
+                best_match_score = score
+                best_match_box = tr['box']
+    return tracked, best_match_score, best_match_box, live_face_count
+
+
+def _draw_tracked_boxes(frame, tracked, has_target_bank):
+    """Render persistent tracked boxes with Person IDs (dashed/softer while held on missed frames)."""
+    for tr in tracked:
+        x, y, w, h = tr['box']
+        pid = tr['person_id']
+        score = float(tr['score'])
+        predicted = bool(tr['predicted'])
+        if tr['is_match']:
+            color = (0, 220, 90) if not predicted else (0, 175, 110)
+            label = f"{pid} MATCH ({score:.2f})" if not predicted else f"{pid} MATCH (held)"
+        elif has_target_bank:
+            color = (0, 165, 255) if not predicted else (0, 125, 195)
+            label = f"{pid} ({score:.2f})" if (score > 0 and not predicted) else (f"{pid} (held)" if predicted else pid)
+        else:
+            color = (255, 190, 0) if not predicted else (190, 145, 40)
+            label = f"{pid} (held)" if predicted else pid
+
+        thickness = 2 if not predicted else 1
+        if predicted:
+            # Draw subtle segmented border for predicted/held boxes during brief occlusions.
+            seg = 10
+            for sx in range(x, x + w, seg * 2):
+                ex = min(x + w, sx + seg)
+                cv2.line(frame, (sx, y), (ex, y), color, thickness)
+                cv2.line(frame, (sx, y + h), (ex, y + h), color, thickness)
+            for sy in range(y, y + h, seg * 2):
+                ey = min(y + h, sy + seg)
+                cv2.line(frame, (x, sy), (x, ey), color, thickness)
+                cv2.line(frame, (x + w, sy), (x + w, ey), color, thickness)
+        else:
+            cv2.rectangle(frame, (x, y), (x + w, y + h), color, thickness)
+        cv2.putText(frame, label, (x, max(16, y - 6)), cv2.FONT_HERSHEY_SIMPLEX, 0.55, color, 2 if not predicted else 1, cv2.LINE_AA)
+
 
 def _encode_stream_frame(frame):
     """Resize stream preview to <=960px wide at JPEG quality 75 for snappy MJPEG latency."""
@@ -454,6 +550,7 @@ def generate_frames():
         best_match_box = None
         confirmed_match = False
         face_count = 0
+        live_face_count = 0
         ref_bank = camera_state['reference_embeddings']
         threshold = camera_state['threshold']
         deep_scan = camera_state['crowd_deep_scan']
@@ -467,39 +564,26 @@ def generate_frames():
                 include_rotation = run_deep_extras and (slot == 12)
                 include_tiles = run_deep_extras and (slot == 6)
                 include_full_res = run_deep_extras and (slot in (3, 9, 15))
-                detections = face_rec.detect_crowd_faces(
+                tracked, best_match_score, best_match_box, live_face_count = _process_tracked_frame(
+                    'primary',
                     frame,
-                    deep_scan=deep_scan,
+                    ref_bank,
+                    threshold,
+                    deep_scan,
+                    frame_index,
                     include_full_res=include_full_res,
                     include_tiles=include_tiles,
                     include_rotation=include_rotation,
                 )
-                face_count = len(detections)
+                face_count = len(tracked)
                 camera_state['detected_faces'] = face_count
+                _draw_tracked_boxes(frame, tracked, bool(ref_bank))
 
-                found_match_in_frame = False
-                for det in detections:
-                    x, y, w, h = det['box']
-                    if ref_bank:
-                        is_match, score = face_rec.match_against_bank(det['embeddings'], ref_bank, threshold)
-                        if is_match:
-                            found_match_in_frame = True
-                            if best_match_score is None or score > best_match_score:
-                                best_match_score = float(score)
-                                best_match_box = (x, y, w, h)
-                                camera_state['match_score'] = best_match_score
-
-                        color = (0, 255, 0) if is_match else (0, 0, 255)
-                        text = f"MATCH ({score:.2f})" if is_match else f"{score:.2f}"
-                        cv2.rectangle(frame, (x, y), (x+w, y+h), color, 2)
-                        cv2.putText(frame, text, (x, max(16, y-6)), cv2.FONT_HERSHEY_SIMPLEX, 0.55, color, 2)
-                    else:
-                        cv2.rectangle(frame, (x, y), (x+w, y+h), (255, 0, 0), 2)
-                        cv2.putText(frame, "Face", (x, max(16, y-6)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 0, 0), 2)
-
-                if found_match_in_frame and best_match_score is not None:
+                found_match_in_frame = best_match_score is not None
+                if found_match_in_frame:
+                    camera_state['match_score'] = best_match_score
                     consecutive_matches += 1
-                    # Confirm immediately on strong match, or after 2 consecutive frames to cut crowd false alarms.
+                    # Confirm immediately on strong/live match (CONFIRM_FRAMES_REQUIRED = 1).
                     if consecutive_matches >= CONFIRM_FRAMES_REQUIRED or best_match_score >= threshold + 0.10:
                         confirmed_match = True
                 else:
@@ -512,6 +596,7 @@ def generate_frames():
                 gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
                 faces = face_cascade.detectMultiScale(gray, 1.3, 5)
                 face_count = len(faces)
+                live_face_count = face_count
                 camera_state['detected_faces'] = face_count
                 for (x, y, w, h) in faces:
                     cv2.rectangle(frame, (x, y), (x+w, y+h), (0, 0, 255), 2)
@@ -520,6 +605,7 @@ def generate_frames():
             gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
             faces = face_cascade.detectMultiScale(gray, 1.3, 5)
             face_count = len(faces)
+            live_face_count = face_count
             camera_state['detected_faces'] = face_count
             camera_state['image_found'] = len(faces) > 0
             for (x, y, w, h) in faces:
@@ -530,7 +616,7 @@ def generate_frames():
             cv2.putText(frame, 'IDENTITY VERIFIED', (10, 62), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 0), 2)
             cam_label = camera_state['camera_name'] or ('IP Camera' if camera_state['using_ip_camera'] else 'Device Camera')
             cam_loc = camera_state['camera_location'] or ('Primary IP Stream' if camera_state['using_ip_camera'] else 'Local Device')
-            save_evidence_image(raw_frame, cam_label, best_match_score, best_match_box, face_count, camera_location=cam_loc)
+            save_evidence_image(raw_frame, cam_label, best_match_score, best_match_box, live_face_count, camera_location=cam_loc)
 
         # Track smooth latency & FPS metrics
         frame_ms = (time.perf_counter() - t_start) * 1000.0
@@ -661,6 +747,7 @@ def upload():
     camera_state['image_found'] = False
     camera_state['match_score'] = 0.0
     camera_state['detected_faces'] = 0
+    global_tracker.reset()
     clear_evidence_state()
 
     print(f"[RECOGNITION] Registered {len(saved_names)} target photo(s), {len(new_embeddings)} embeddings.")
@@ -781,6 +868,7 @@ def recognize_frame():
         evidence_saved = str(request.form.get('evidence_saved', 'false')).lower() in ('1', 'true', 'yes')
         camera_name = (request.form.get('camera_name') or 'Browser Camera').strip()[:48] or 'Browser Camera'
         camera_location = (request.form.get('camera_location') or camera_name).strip()[:64] or camera_name
+        camera_id = (request.form.get('camera_id') or camera_name).strip()[:64] or camera_name
         try:
             frame_index = int(request.form.get('frame_index', '1'))
         except ValueError:
@@ -793,6 +881,7 @@ def recognize_frame():
         faces_out = []
         best_match_score = None
         best_match_box = None
+        live_face_count = 0
         found_match = False
         warning_msg = None
 
@@ -809,33 +898,29 @@ def recognize_frame():
                 inc_full = run_deep and (slot in (3, 9, 15))
                 inc_tiles = run_deep and (slot == 6)
                 inc_rot = run_deep and (slot == 12)
-            detections = face_rec.detect_crowd_faces(
+            tracked, best_match_score, best_match_box, live_face_count = _process_tracked_frame(
+                camera_id,
                 frame,
-                deep_scan=deep_scan,
+                ref_bank,
+                threshold,
+                deep_scan,
+                frame_index,
                 include_full_res=inc_full,
                 include_tiles=inc_tiles,
                 include_rotation=inc_rot,
             )
-            for det in detections:
-                x, y, bw, bh = det['box']
-                if ref_bank:
-                    is_match, score = face_rec.match_against_bank(det['embeddings'], ref_bank, threshold)
-                    if is_match:
-                        found_match = True
-                        if best_match_score is None or score > best_match_score:
-                            best_match_score = float(score)
-                            best_match_box = (x, y, bw, bh)
-                    faces_out.append({
-                        'box': [int(x), int(y), int(bw), int(bh)],
-                        'score': round(float(score), 3),
-                        'is_match': bool(is_match),
-                    })
-                else:
-                    faces_out.append({
-                        'box': [int(x), int(y), int(bw), int(bh)],
-                        'score': 0.0,
-                        'is_match': False,
-                    })
+            found_match = best_match_score is not None
+            for tr in tracked:
+                x, y, bw, bh = tr['box']
+                faces_out.append({
+                    'box': [int(x), int(y), int(bw), int(bh)],
+                    'person_id': tr['person_id'],
+                    'track_id': tr['track_id'],
+                    'score': round(float(tr['score']), 3),
+                    'is_match': bool(tr['is_match']),
+                    'predicted': bool(tr['predicted']),
+                    'cameras_seen': tr['cameras_seen'],
+                })
         else:
             warning_msg = 'Face recognition model is unavailable on server.'
 
@@ -870,11 +955,12 @@ def recognize_frame():
                 camera_name,
                 best_match_score,
                 best_match_box,
-                len(faces_out),
+                live_face_count,
                 sync_now=IS_VERCEL,
                 override_context=ctx,
                 allow_stateless=True,
                 camera_location=camera_location,
+                camera_id=camera_id,
             )
             if isinstance(saved, dict):
                 ev_url = f"/detected_images/{saved['filename']}"
@@ -1097,35 +1183,28 @@ def generate_multi_frames(cam_id):
         best_match_box = None
         confirmed_match = False
         face_count = 0
-        if face_rec and ref_bank:
+        live_face_count = 0
+        person_ids = []
+        if face_rec:
             try:
                 slot = frame_index % 18
                 run_deep = deep_scan and camera_state['evidence_image'] is None
-                detections = face_rec.detect_crowd_faces(
+                tracked, best_match_score, best_match_box, live_face_count = _process_tracked_frame(
+                    cam_id,
                     frame,
-                    deep_scan=deep_scan,
+                    ref_bank,
+                    threshold,
+                    deep_scan,
+                    frame_index,
                     include_full_res=run_deep and (slot in (3, 9, 15)),
                     include_tiles=run_deep and (slot == 6),
                     include_rotation=run_deep and (slot == 12),
                 )
-                face_count = len(detections)
-                found_match_in_frame = False
-                
-                for det in detections:
-                    x, y, w, h = det['box']
-                    is_match, score = face_rec.match_against_bank(det['embeddings'], ref_bank, threshold)
-                    if is_match:
-                        found_match_in_frame = True
-                        if best_match_score is None or score > best_match_score:
-                            best_match_score = float(score)
-                            best_match_box = (x, y, w, h)
-                    
-                    color = (0, 255, 0) if is_match else (0, 0, 255)
-                    text = f"MATCH ({score:.2f})" if is_match else f"{score:.2f}"
-                    cv2.rectangle(frame, (x, y), (x+w, y+h), color, 2)
-                    cv2.putText(frame, text, (x, max(16, y-6)), cv2.FONT_HERSHEY_SIMPLEX, 0.55, color, 2)
+                face_count = len(tracked)
+                person_ids = [t['person_id'] for t in tracked]
+                _draw_tracked_boxes(frame, tracked, bool(ref_bank))
 
-                if found_match_in_frame and best_match_score is not None:
+                if best_match_score is not None:
                     consecutive_matches += 1
                     if consecutive_matches >= CONFIRM_FRAMES_REQUIRED or best_match_score >= threshold + 0.10:
                         confirmed_match = True
@@ -1137,6 +1216,7 @@ def generate_multi_frames(cam_id):
             gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
             faces = face_cascade.detectMultiScale(gray, 1.3, 5)
             face_count = len(faces)
+            live_face_count = face_count
             for (x, y, w, h) in faces:
                 cv2.rectangle(frame, (x, y), (x+w, y+h), (255, 0, 0), 2)
 
@@ -1147,7 +1227,7 @@ def generate_multi_frames(cam_id):
                 cam_info['name'],
                 best_match_score,
                 best_match_box,
-                face_count,
+                live_face_count,
                 camera_location=cam_info.get('location') or cam_info['name'],
                 camera_id=cam_id,
             )
@@ -1166,6 +1246,7 @@ def generate_multi_frames(cam_id):
             latency_ms=smooth_latency,
             detected_faces=face_count,
             matched=confirmed_match,
+            person_ids=person_ids,
         )
 
         cv2.putText(
@@ -1218,8 +1299,14 @@ def status():
         'record_id': camera_state['record_id'],
         'supabase': get_cached_supabase_status(),
         'serverless': IS_VERCEL,
-        'multi_camera_count': cctv_manager.count()
+        'multi_camera_count': cctv_manager.count(),
+        'tracked_count': len(global_tracker.snapshot()),
     })
+
+@app.route('/tracks')
+def list_tracks():
+    """Return all active/remembered cross-camera person identities and cameras seen."""
+    return jsonify({'identities': global_tracker.snapshot()})
 
 @app.route('/records')
 def list_records():
@@ -1310,6 +1397,7 @@ def reset():
     camera_state['session_id'] = None
     camera_state['record_id'] = None
     camera_state['uploaded_storage_paths'] = {}
+    global_tracker.reset()
     clear_evidence_state()
     camera_state['fps'] = 0.0
     camera_state['latency_ms'] = 0.0

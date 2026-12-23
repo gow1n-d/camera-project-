@@ -193,19 +193,17 @@ class FaceRecognition:
                     continue
             return results
 
-    def detect_crowd_faces(self, image, deep_scan=True, include_full_res=False, include_tiles=False, include_rotation=False):
-        """
-        Low-latency crowd face detector combining:
-          - Fast every-frame detection on downscaled 640px CLAHE image (~22 ms on 720p),
-            with landmarks mapped back to full resolution for crisp SFace alignment.
-          - Optional staggered full-res, 2x2 tile, and +-20 deg rotated passes (never stacked).
-        Returns deduplicated list of dicts: {'box': (x, y, w, h), 'score': float, 'embeddings': [...]}.
+    def detect_face_candidates(self, image, deep_scan=True, include_full_res=False, include_tiles=False, include_rotation=False):
+        """Detect deduplicated face candidates without running SFace yet.
+
+        Allows callers with an active tracker to skip redundant SFace inference
+        for detections firmly continuing an existing tracked bounding box.
+        Returns list of (box, det_score, src_img, src_face, is_clahe).
         """
         if image is None:
             return []
 
         h, w = image.shape[:2]
-        # Each entry: (box_in_orig, det_score, src_img, src_face, is_clahe)
         candidates = []
 
         # Downscaled fast detection (~4x-8x faster than running YuNet on full 720p every frame).
@@ -274,39 +272,68 @@ class FaceRecognition:
                         if box[2] >= self.min_face_size and box[3] >= self.min_face_size:
                             candidates.append((box, float(face[14]) * 0.96, rot_img, face, True))
 
-            # Deduplicate overlapping detections across passes (highest score first).
-            candidates.sort(key=lambda item: item[1], reverse=True)
-            kept = []
-            for item in candidates:
-                box = item[0]
-                duplicate = False
-                for existing in kept:
-                    iou, io_min = _box_overlap(box, existing[0])
-                    if iou > 0.42 or io_min > 0.68:
-                        duplicate = True
-                        break
-                if not duplicate:
-                    kept.append(item)
+        # Deduplicate overlapping detections across passes (highest score first).
+        candidates.sort(key=lambda item: item[1], reverse=True)
+        kept = []
+        for item in candidates:
+            box = item[0]
+            duplicate = False
+            for existing in kept:
+                iou, io_min = _box_overlap(box, existing[0])
+                if iou > 0.42 or io_min > 0.68:
+                    duplicate = True
+                    break
+            if not duplicate:
+                kept.append(item)
+        return kept
 
-            # Extract embedding(s) for each unique face.
-            results = []
-            for box, det_score, src_img, src_face, is_clahe in kept:
+    def extract_candidate_embeddings(self, kept_candidates, indices=None, deep_scan=True):
+        """Extract SFace embedding(s) only for selected candidate indices."""
+        target_indices = range(len(kept_candidates)) if indices is None else indices
+        out = {}
+        with self._lock:
+            for idx in target_indices:
+                if idx < 0 or idx >= len(kept_candidates):
+                    continue
+                _, _, src_img, src_face, is_clahe = kept_candidates[idx]
                 try:
                     emb, aligned = self._extract_feature_locked(src_img, src_face)
                     embeddings = [emb]
                     if not is_clahe and deep_scan:
-                        # Cheap per-crop CLAHE (~0.05 ms) preserves backlit match score without full-frame cost.
                         aligned_clahe = enhance_clahe(aligned)
                         embeddings.append(self.recognizer.feature(aligned_clahe).copy())
-                    results.append({
-                        'box': box,
-                        'score': det_score,
-                        'embeddings': embeddings
-                    })
+                    out[idx] = embeddings
                 except Exception:
                     continue
+        return out
 
-            return results
+    def detect_crowd_faces(self, image, deep_scan=True, include_full_res=False, include_tiles=False, include_rotation=False):
+        """
+        Low-latency crowd face detector combining:
+          - Fast every-frame detection on downscaled 640px CLAHE image (~22 ms on 720p),
+            with landmarks mapped back to full resolution for crisp SFace alignment.
+          - Optional staggered full-res, 2x2 tile, and +-20 deg rotated passes (never stacked).
+        Returns deduplicated list of dicts: {'box': (x, y, w, h), 'score': float, 'embeddings': [...]}.
+        """
+        kept = self.detect_face_candidates(
+            image,
+            deep_scan=deep_scan,
+            include_full_res=include_full_res,
+            include_tiles=include_tiles,
+            include_rotation=include_rotation,
+        )
+        if not kept:
+            return []
+        emb_map = self.extract_candidate_embeddings(kept, deep_scan=deep_scan)
+        results = []
+        for idx, (box, det_score, _, _, _) in enumerate(kept):
+            if idx in emb_map:
+                results.append({
+                    'box': box,
+                    'score': det_score,
+                    'embeddings': emb_map[idx],
+                })
+        return results
 
     def match_against_bank(self, face_embeddings, reference_embeddings, threshold=None):
         """

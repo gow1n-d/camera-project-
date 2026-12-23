@@ -449,7 +449,8 @@
                         urlSpan.textContent = cam.masked_url;
                         const perfSpan = document.createElement('span');
                         perfSpan.dataset.role = 'perf';
-                        perfSpan.textContent = (cam.fps || 0).toFixed(1) + ' FPS · ' + Math.round(cam.latency_ms || 0) + ' ms · Faces: ' + (cam.detected_faces || 0);
+                        const idsSuffix = (cam.person_ids && cam.person_ids.length) ? ' · IDs: ' + cam.person_ids.join(', ') : '';
+                        perfSpan.textContent = (cam.fps || 0).toFixed(1) + ' FPS · ' + Math.round(cam.latency_ms || 0) + ' ms · Faces: ' + (cam.detected_faces || 0) + idsSuffix;
                         meta.append(urlSpan, perfSpan);
 
                         const actions = document.createElement('div');
@@ -485,8 +486,9 @@
                             badge.textContent = isLocated ? 'TARGET LOCATED HERE' : cam.status;
                         }
                         if (perf) {
+                            const idsSuffix = (cam.person_ids && cam.person_ids.length) ? ' · IDs: ' + cam.person_ids.join(', ') : '';
                             const errSuffix = cam.last_error ? ' · ' + cam.last_error : '';
-                            perf.textContent = (cam.fps || 0).toFixed(1) + ' FPS · ' + Math.round(cam.latency_ms || 0) + ' ms · Faces: ' + (cam.detected_faces || 0) + errSuffix;
+                            perf.textContent = (cam.fps || 0).toFixed(1) + ' FPS · ' + Math.round(cam.latency_ms || 0) + ' ms · Faces: ' + (cam.detected_faces || 0) + idsSuffix + errSuffix;
                         }
                     });
                 }
