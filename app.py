@@ -43,7 +43,7 @@ evidence_lock = threading.Lock()
 camera_lock = threading.Lock()
 supabase_store = SupabaseStore()
 cctv_manager = CCTVManager()
-global_tracker = PersonTracker(persist_seconds=1.2, reid_interval_frames=4)
+global_tracker = PersonTracker(persist_seconds=0.75, reid_interval_frames=4, max_missed_frames=6)
 _sb_status_cache = {'ts': 0.0, 'data': None}
 _sb_status_lock = threading.Lock()
 

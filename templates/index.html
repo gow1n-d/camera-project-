@@ -319,6 +319,11 @@
         let consecutiveMatches = 0;
         let frameErrorCount = 0;
         let clearBoxTimer = null;
+        let loopGeneration = 0;
+        let loopTimerId = null;
+        let activeAbortController = null;
+        let overlayWatchdogTimer = null;
+        let lastDrawAt = 0;
         let smoothFps = 0;
         let lastFrameSentAt = 0;
         let serverPollTimer = null;
@@ -449,12 +454,26 @@
                 clearTimeout(clearBoxTimer);
                 clearBoxTimer = null;
             }
+            lastDrawAt = 0;
             const ctx = overlayCanvas.getContext('2d');
             if (ctx) ctx.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height);
         }
 
         function stopBrowserCamera() {
             loopRunning = false;
+            loopGeneration += 1;
+            if (loopTimerId) {
+                clearTimeout(loopTimerId);
+                loopTimerId = null;
+            }
+            if (overlayWatchdogTimer) {
+                clearInterval(overlayWatchdogTimer);
+                overlayWatchdogTimer = null;
+            }
+            if (activeAbortController) {
+                try { activeAbortController.abort(); } catch (_) {}
+                activeAbortController = null;
+            }
             clearOverlay();
             if (mediaStream) {
                 mediaStream.getTracks().forEach(t => t.stop());
@@ -495,15 +514,26 @@
                     audio: false
                 });
                 cameraVideo.srcObject = mediaStream;
+                mediaStream.getVideoTracks().forEach(t => { t.onended = () => clearOverlay(); });
+                cameraVideo.onpause = () => clearOverlay();
                 cameraVideo.classList.remove('hidden');
                 overlayCanvas.classList.remove('hidden');
                 flipCamBtn.classList.remove('hidden');
                 await cameraVideo.play();
                 frameIndex = 0;
                 consecutiveMatches = 0;
+                frameErrorCount = 0;
                 lastFrameSentAt = performance.now();
                 loopRunning = true;
-                requestAnimationFrame(processNextBrowserFrame);
+                const myGen = loopGeneration;
+                // Watchdog clears stale overlay boxes if responses stall over live video.
+                overlayWatchdogTimer = setInterval(() => {
+                    const maxAgeMs = isServerless ? 1800 : 900;
+                    if (lastDrawAt > 0 && (performance.now() - lastDrawAt) > maxAgeMs) {
+                        clearOverlay();
+                    }
+                }, 150);
+                requestAnimationFrame(() => processNextBrowserFrame(myGen));
                 return true;
             } catch (err) {
                 const reason = err && err.name === 'NotAllowedError'
@@ -536,14 +566,22 @@
         }
 
         function drawDetections(faces, fw, fh) {
-            if (!fw || !fh) return;
+            if (!fw || !fh) {
+                clearOverlay();
+                return;
+            }
             overlayCanvas.width = fw;
             overlayCanvas.height = fh;
             const ctx = overlayCanvas.getContext('2d');
             ctx.clearRect(0, 0, fw, fh);
+            const list = faces || [];
+            if (!list.length) {
+                lastDrawAt = 0;
+                return;
+            }
             const baseWidth = Math.max(2, Math.round(fw / 320));
             ctx.font = 'bold ' + Math.max(14, Math.round(fw / 48)) + 'px Inter, sans-serif';
-            (faces || []).forEach(face => {
+            list.forEach(face => {
                 const [x, y, bw, bh] = face.box;
                 const predicted = Boolean(face.predicted);
                 const pid = face.person_id ? (face.person_id + ' ') : '';
@@ -562,12 +600,23 @@
                 ctx.fillText(label, x, Math.max(18, y - 6));
                 ctx.restore();
             });
+            lastDrawAt = performance.now();
         }
 
-        async function processNextBrowserFrame() {
-            if (!loopRunning || !sessionActive || cameraMode !== 'browser') return;
-            if (cameraVideo.readyState < 2 || !cameraVideo.videoWidth) {
-                setTimeout(processNextBrowserFrame, 80);
+        function scheduleNextFrame(myGen, delayMs) {
+            if (!loopRunning || myGen !== loopGeneration) return;
+            if (loopTimerId) clearTimeout(loopTimerId);
+            loopTimerId = setTimeout(() => {
+                loopTimerId = null;
+                processNextBrowserFrame(myGen);
+            }, delayMs);
+        }
+
+        async function processNextBrowserFrame(myGen) {
+            if (!loopRunning || !sessionActive || cameraMode !== 'browser' || myGen !== loopGeneration) return;
+            if (cameraVideo.readyState < 2 || !cameraVideo.videoWidth || document.hidden) {
+                if (document.hidden) clearOverlay();
+                scheduleNextFrame(myGen, 100);
                 return;
             }
 
@@ -582,7 +631,12 @@
             cctx.drawImage(cameraVideo, 0, 0, targetW, targetH);
 
             const blob = await new Promise(resolve => captureCanvas.toBlob(resolve, 'image/jpeg', 0.78));
-            if (!blob || !loopRunning) return;
+            if (!loopRunning || myGen !== loopGeneration) return;
+            if (!blob) {
+                clearOverlay();
+                scheduleNextFrame(myGen, 100);
+                return;
+            }
 
             frameIndex += 1;
             const fd = new FormData();
@@ -603,17 +657,20 @@
             if (refEmbeddings.length) fd.append('reference_embeddings', JSON.stringify(refEmbeddings));
 
             const controller = new AbortController();
+            activeAbortController = controller;
             const timeoutId = setTimeout(() => controller.abort(), 15000);
 
             try {
                 const res = await fetch('/recognize_frame', { method: 'POST', body: fd, signal: controller.signal });
                 clearTimeout(timeoutId);
+                if (activeAbortController === controller) activeAbortController = null;
                 let data = null;
                 try {
                     data = await res.json();
                 } catch (_) {
                     data = null;
                 }
+                if (!loopRunning || myGen !== loopGeneration) return;
                 if (!res.ok) {
                     const detail = (data && data.error) ? (': ' + data.error) : '';
                     const err = new Error('HTTP ' + res.status + detail);
@@ -621,7 +678,6 @@
                     throw err;
                 }
                 if (!data) throw new Error('Invalid server response');
-                if (!loopRunning) return;
 
                 // Clear any previous transient error banner on success.
                 if (frameErrorCount > 0) {
@@ -657,30 +713,29 @@
                     Math.round(data.latency_ms || 0) + ' ms) · Tracked: ' + (data.detected_faces || 0) + matchSuffix;
             } catch (e) {
                 clearTimeout(timeoutId);
+                if (activeAbortController === controller) activeAbortController = null;
+                if (!loopRunning || myGen !== loopGeneration) return;
+                clearOverlay();
                 frameErrorCount += 1;
                 const reason = (e && e.name === 'AbortError')
                     ? 'Request timed out (15s)'
                     : ((e && e.message) || 'Network error');
                 if (e && e.fatal) {
-                    clearOverlay();
                     showCamNotice('Recognition stopped (' + reason + '). Upload a new photo or click Reset.');
                     loopRunning = false;
                     return;
                 }
                 if (frameErrorCount >= 2) {
-                    clearOverlay();
                     showCamNotice('Frame recognition error (' + reason + ') — retrying...');
                 }
                 const backoffMs = Math.min(4000, 500 * Math.pow(2, Math.min(3, frameErrorCount - 1)));
-                setTimeout(processNextBrowserFrame, backoffMs);
+                scheduleNextFrame(myGen, backoffMs);
                 return;
             }
 
-            if (loopRunning) {
-                // Keep tracking live after evidence capture (evidenceSaved prevents duplicate saves);
-                // gentle pacing on Vercel serverless avoids concurrency/timeout errors.
-                setTimeout(processNextBrowserFrame, isServerless ? (evidenceSaved ? 350 : 250) : 30);
-            }
+            // Keep tracking live after evidence capture (evidenceSaved prevents duplicate saves);
+            // gentle pacing on Vercel serverless avoids concurrency/timeout errors.
+            scheduleNextFrame(myGen, isServerless ? (evidenceSaved ? 350 : 250) : 30);
         }
 
         function toggleLiveFeed() {
@@ -930,6 +985,10 @@
             } catch (e) {}
             loadRecords();
         }
+
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) clearOverlay();
+        });
 
         window.addEventListener('beforeunload', () => {
             stopBrowserCamera();

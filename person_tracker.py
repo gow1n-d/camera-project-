@@ -71,13 +71,14 @@ class PersonTracker:
 
     def __init__(
         self,
-        persist_seconds=1.2,
+        persist_seconds=0.75,
         reid_interval_frames=4,
         reid_threshold=0.38,
         identity_ttl_seconds=600.0,
         max_identities=128,
         max_gallery_per_id=6,
-        smooth_alpha=0.65,
+        smooth_alpha=0.72,
+        max_missed_frames=6,
     ):
         self._lock = threading.Lock()
         self.persist_seconds = float(persist_seconds)
@@ -87,11 +88,13 @@ class PersonTracker:
         self.max_identities = int(max_identities)
         self.max_gallery_per_id = int(max_gallery_per_id)
         self.smooth_alpha = float(smooth_alpha)
+        self.max_missed_frames = int(max_missed_frames)
 
         self._next_id = 1
         self._next_track_id = 1
-        self._identities = {}  # person_id -> dict
-        self._tracks = {}      # camera_id -> list[dict]
+        self._identities = {}       # person_id -> dict
+        self._tracks = {}           # camera_id -> list[dict]
+        self._camera_last_ts = {}   # camera_id -> float timestamp of last update
         self._target_person_id = None
         self._target_bank_norm = []
 
@@ -102,6 +105,7 @@ class PersonTracker:
             self._next_track_id = 1
             self._identities.clear()
             self._tracks.clear()
+            self._camera_last_ts.clear()
             self._target_person_id = None
             self._target_bank_norm = []
 
@@ -237,6 +241,19 @@ class PersonTracker:
                 self._sync_target_bank_locked(target_embeddings)
             target_bank = self._target_bank_norm
 
+            prev_cam_ts = self._camera_last_ts.get(camera_id)
+            dt = max(0.0, now - prev_cam_ts) if prev_cam_ts is not None else 0.0
+            self._camera_last_ts[camera_id] = now
+
+            # Adaptive smoothing: smooth jitter at high FPS, snap straight to fresh box on slow/gappy streams.
+            if prev_cam_ts is None or dt >= 0.25:
+                eff_alpha = 1.0
+            elif dt <= 0.12:
+                eff_alpha = self.smooth_alpha
+            else:
+                frac = (dt - 0.12) / (0.25 - 0.12)
+                eff_alpha = self.smooth_alpha + (1.0 - self.smooth_alpha) * frac
+
             tracks = self._tracks.get(camera_id, [])
             box_to_track = self._match_track_indices_locked(tracks, boxes)
 
@@ -350,13 +367,16 @@ class PersonTracker:
 
                 used_person_ids_in_frame.add(person_id)
 
-                # Smooth bounding box & velocity for jitter-free persistent tracking.
+                # Smooth bounding box & velocity (snap immediately when frame gap is large so boxes never lag/stick).
                 if prev_tr is not None:
                     px, py, pw, ph = prev_tr["box"]
                     nx, ny, nw, nh = raw_box
-                    vx = (nx - px) * 0.5 + prev_tr["vx"] * 0.5
-                    vy = (ny - py) * 0.5 + prev_tr["vy"] * 0.5
-                    a = self.smooth_alpha
+                    if dt <= 0.25:
+                        vx = (nx - px) * 0.5 + prev_tr["vx"] * 0.5
+                        vy = (ny - py) * 0.5 + prev_tr["vy"] * 0.5
+                    else:
+                        vx, vy = 0.0, 0.0
+                    a = eff_alpha
                     sm_box = _clamp_box(
                         a * nx + (1.0 - a) * px,
                         a * ny + (1.0 - a) * py,
@@ -386,8 +406,8 @@ class PersonTracker:
                     "person_id": person_id,
                     "is_target": bool(is_target),
                     "box": sm_box,
-                    "vx": float(max(-40.0, min(40.0, vx))),
-                    "vy": float(max(-40.0, min(40.0, vy))),
+                    "vx": float(max(-20.0, min(20.0, vx))),
+                    "vy": float(max(-20.0, min(20.0, vy))),
                     "score": float(max(0.0, score)),
                     "missed_frames": 0,
                     "last_seen_ts": now,
@@ -405,16 +425,22 @@ class PersonTracker:
                     "cameras_seen": cams_seen,
                 })
 
-            # Keep unmatched active tracks alive briefly with damped motion (zero flicker!).
+            # Keep unmatched active tracks alive briefly with damped motion (zero flicker on smooth streams),
+            # but never hold stale boxes across long frame gaps (prevents boxes sticking on slow/paused streams).
+            allow_hold = dt <= 0.45
             for ti, tr in enumerate(tracks):
                 if ti in assigned_tracks:
                     continue
                 if tr["person_id"] in used_person_ids_in_frame:
                     continue
-                if (now - tr["last_seen_ts"]) > self.persist_seconds:
+                if (
+                    not allow_hold
+                    or tr["missed_frames"] >= self.max_missed_frames
+                    or (now - tr["last_seen_ts"]) > self.persist_seconds
+                ):
                     continue
-                dvx = tr["vx"] * 0.7
-                dvy = tr["vy"] * 0.7
+                dvx = tr["vx"] * 0.6 if dt <= 0.25 else 0.0
+                dvy = tr["vy"] * 0.6 if dt <= 0.25 else 0.0
                 px, py, pw, ph = tr["box"]
                 pred_box = _clamp_box(px + dvx, py + dvy, pw, ph, frame_w, frame_h)
                 held = {
